@@ -1,0 +1,296 @@
+"use strict";
+const sb = supabase.createClient(CFG.url, CFG.key);
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fd = d => d ? new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "-";
+const n2 = x => Number(x || 0).toFixed(2).replace(/\.00$/, "");
+const mail = id => id.trim().toLowerCase().replace(/\s+/g, "") + "@" + CFG.domain, pw = p => p + CFG.salt;
+const ST = { pending_accountant: ["Pending Accountant", "y"], pending_engineer: ["Pending Engineer", "y"], pending_regional_head: ["Pending Regional Head", "y"], pending_hr: ["Pending HR", "b"], approved: ["Approved", "g"], rejected: ["Rejected", "r"], returned: ["Returned", "o"], cancelled: ["Cancelled", "x"] };
+const ROLE = { employee: "Employee", accountant: "Accountant", engineer: "Project Engineer", regional_head: "Regional Head", hr_admin: "HR Admin" };
+const STG = { accountant: "pending_accountant", engineer: "pending_engineer", regional_head: "pending_regional_head" };
+const badge = s => `<span class="b ${ST[s][1]}">${ST[s][0]}</span>`;
+const guess = d => /Regional Head/i.test(d) ? "regional_head" : /Accountant/i.test(d) ? "accountant" : /Engineer/i.test(d) ? "engineer" : "employee";
+let me = null, D = {}, HT = "ov", H = {}, CH = {};
+const ok = async p => { const r = await p; if (r.error) throw r.error; return r.data };
+function toast(m, bad) { const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 4500) }
+const guard = f => async (...a) => { try { return await f(...a) } catch (e) { toast(e.message || String(e), true) } };
+const modal = h => { $("#modal").innerHTML = `<div class="ov"><div class="mb">${h}</div></div>`; $("#modal .ov").onclick = e => { if (e.target.classList.contains("ov")) closeM() } };
+const closeM = () => $("#modal").innerHTML = "";
+const pl = p => `${p.code} | ${p.name} | ${p.address || ""}`;
+const pcode = (v, list) => { const c = v.split("|")[0].trim().toUpperCase(); return list.some(p => p.code === c) ? c : "" };
+const pdl = list => `<datalist id="pl">${list.map(p => `<option value="${esc(pl(p))}"></option>`).join("")}</datalist>`;
+const pname = c => { const p = (D.pj || []).find(x => x.code === c); return p ? `${c} · ${p.name}` : (c || "-") };
+
+/* ---------- Login / Registration ---------- */
+let PRJ = [], DSG = [];
+async function authView(mode = "login") {
+  const reg = mode === "reg";
+  if (reg) [PRJ, DSG] = await Promise.all([ok(sb.from("projects").select("*").eq("is_active", true).order("code")), ok(sb.from("designations").select("name").order("id"))]);
+  $("#app").innerHTML = `<div class="card auth"><img src="logo.png" alt="Asset Developments Leave">
+  <h2>${reg ? "New employee registration" : "Employee Leave Management"}</h2>
+  <p class="sub">${reg ? "HR will check your details and activate your account." : "Apply for leave, follow approvals and see your balance in one place."}</p>
+  <div class="f"><div class="full"><label for="id">Employee ID</label><input id="id" autocomplete="username"></div>
+  ${reg ? `<div class="full"><label for="nm">Employee Name</label><input id="nm"></div>
+  <div class="full"><label for="ds">Designation</label><select id="ds">${DSG.map(d => `<option>${esc(d.name)}</option>`).join("")}</select></div>
+  <div class="full"><label for="pj">Project (type code or name)</label><input id="pj" list="pl" placeholder="e.g. ANTM">${pdl(PRJ)}</div>
+  <div><label for="dj">Date of Joining</label><input id="dj" type="date"></div><div><label for="ct">Contact Number</label><input id="ct" type="tel"></div>` : ""}
+  <div class="full"><label for="pin">4-digit PIN</label><div class="pin"><input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password"><button type="button" id="sh">Show</button></div></div></div>
+  <button class="btn w" id="go">${reg ? "Register" : "Login"}</button><div class="msg" id="m" role="alert"></div>
+  <p class="alt">${reg ? "Already registered?" : "New employee?"} <button class="lnk" id="sw">${reg ? "Login" : "Register now"}</button></p></div>
+  <footer>© Asset Developments &amp; Holdings Ltd · 91, Gulshan Avenue, Gulshan, Dhaka-1212</footer>`;
+  $("#sh").onclick = () => { const p = $("#pin"); p.type = p.type === "password" ? "text" : "password"; $("#sh").textContent = p.type === "password" ? "Show" : "Hide" };
+  $("#sw").onclick = () => authView(reg ? "login" : "reg");
+  $("#go").onclick = guard(async () => {
+    const m = $("#m"), id = $("#id").value.trim(), pin = $("#pin").value; m.className = "msg";
+    if (!/^[A-Za-z0-9._-]+$/.test(id)) throw new Error("Employee ID may contain only letters, numbers, dot, dash and underscore.");
+    if (!/^\d{4}$/.test(pin)) throw new Error("PIN must be exactly 4 digits.");
+    if (reg) {
+      const pc = pcode($("#pj").value, PRJ);
+      if (!$("#nm").value.trim() || !$("#dj").value || !$("#ct").value.trim()) throw new Error("Please fill in all fields.");
+      if (!pc) throw new Error("Choose a project from the list.");
+      if ($("#dj").value > new Date().toISOString().slice(0, 10)) throw new Error("Joining date cannot be in the future.");
+      const { error } = await sb.auth.signUp({ email: mail(id), password: pw(pin), options: { data: { emp_id: id, full_name: $("#nm").value.trim(), designation: $("#ds").value, project_code: pc, joining_date: $("#dj").value, contact: $("#ct").value.trim() } } });
+      if (error) throw new Error(/registered|already|Database error/i.test(error.message) ? "This Employee ID is already registered." : error.message);
+      await sb.auth.signOut(); m.className = "msg ok"; m.textContent = "Registration sent. You can log in after HR approval.";
+    } else {
+      const L = JSON.parse(localStorage.getItem("lk") || "{}");
+      if (L.until && Date.now() < L.until) throw new Error("Too many wrong attempts. Try again after a few minutes.");
+      const { error } = await sb.auth.signInWithPassword({ email: mail(id), password: pw(pin) });
+      if (error) { const c = (L.n || 0) + 1; localStorage.setItem("lk", JSON.stringify(c >= 5 ? { n: 0, until: Date.now() + 300000 } : { n: c })); throw new Error("Wrong Employee ID or PIN.") }
+      localStorage.removeItem("lk"); await boot();
+    }
+  });
+}
+
+/* ---------- Boot and layout ---------- */
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return authView("login");
+  const { data: p } = await sb.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
+  if (!p || p.status !== "active") { await sb.auth.signOut(); await authView("login"); toast(p?.status === "pending" ? "Your registration is waiting for HR approval." : "This account is not active.", true); return }
+  me = p; route();
+}
+const route = () => me.role === "hr_admin" ? hrView() : me.role === "employee" ? empView() : apprView();
+function shell(title, inner) {
+  $("#app").innerHTML = `<header class="bar"><img src="logo.png" alt="Logo"><div class="t"><b>${title}</b><small>${esc(me.full_name)} · ${ROLE[me.role]} · ${esc(me.emp_id)}</small></div>
+  <div class="bell"><button class="btn s" id="bl" aria-label="Notifications">🔔 <span id="bc"></span></button><div id="bd" class="dd" hidden></div></div><button class="btn s r" id="lo">Logout</button></header><main id="main">${inner}</main>
+  <footer>© Asset Developments &amp; Holdings Ltd</footer>`;
+  $("#lo").onclick = async () => { await sb.auth.signOut(); me = null; authView("login") };
+  $("#bl").onclick = guard(async () => { const d = $("#bd"); d.hidden = !d.hidden; if (!d.hidden) { await sb.from("notifications").update({ is_read: true }).eq("user_id", me.id).eq("is_read", false); $("#bc").textContent = "" } });
+  notes();
+  $("#main").onclick = e => { const b = e.target.closest("[data-a]"); if (b && H[b.dataset.a]) guard(H[b.dataset.a])(b.dataset, b) };
+  $("#main").onchange = e => { const b = e.target.closest("[data-c]"); if (b && CH[b.dataset.c]) guard(CH[b.dataset.c])(b.dataset, b) };
+}
+const notes = guard(async () => {
+  const L = await ok(sb.from("notifications").select("*").eq("user_id", me.id).order("created_at", { ascending: false }).limit(15));
+  const u = L.filter(x => !x.is_read).length; if ($("#bc")) $("#bc").textContent = u ? u : "";
+  if ($("#bd")) $("#bd").innerHTML = L.length ? L.map(x => `<div class="nt${x.is_read ? "" : " un"}">${esc(x.message)}<small>${fd(x.created_at)}</small></div>`).join("") : `<div class="nt">No notifications</div>`;
+});
+setInterval(() => { if (me) notes() }, 30000);
+const card = (v, l, c = "") => `<div class="sc ${c}"><strong>${v}</strong><span>${l}</span></div>`;
+const tw = (heads, rows) => `<div class="tw"><table><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr>${rows || `<tr><td colspan="${heads.length}" class="empty">No records</td></tr>`}</table></div>`;
+
+/* ---------- Leave detail + approval modal ---------- */
+const canAct = a => (a.status === "pending_accountant" && a.accountant_id === me.id) || (a.status === "pending_engineer" && a.engineer_id === me.id) || (a.status === "pending_regional_head" && a.regional_head_id === me.id) || (a.status === "pending_hr" && me.role === "hr_admin");
+async function openApp(id) {
+  const a = (await ok(sb.from("leave_applications").select("*").eq("id", id)))[0];
+  const [hist, bal] = await Promise.all([ok(sb.from("approval_history").select("*").eq("application_id", id).order("created_at")), ok(sb.rpc("leave_balance", { p_emp: a.employee_id, p_year: new Date(a.start_date).getFullYear() }))]);
+  const b = bal[0] || {}, act = canAct(a);
+  modal(`<h3>Leave application · ${esc(a.emp_name)} (${esc(a.emp_code)})</h3><p>${badge(a.status)}</p>
+  <div class="kv"><div><small>Designation</small>${esc(a.designation)}</div><div><small>Project</small>${esc(pname(a.project_code))}</div><div><small>Leave type</small>${a.leave_type === "sick" ? "Sick" : "Casual"} Leave</div>
+  <div><small>Period</small>${fd(a.start_date)} to ${fd(a.end_date)}</div><div><small>Chargeable days</small><b>${n2(a.chargeable_days)}</b> (calendar ${a.total_calendar_days}, weekly off ${a.weekly_off_days}, holiday ${a.holiday_days})</div>
+  <div><small>Balance (${new Date(a.start_date).getFullYear()})</small>Entitled ${n2(b.entitlement)} · Approved ${n2(b.approved)} · Available ${n2(b.available)}</div>
+  <div><small>Contact</small>${esc(a.contact)}</div><div><small>Leave address</small>${esc(a.leave_address)}</div><div class="full"><small>Reason</small>${esc(a.reason)}</div>
+  <div class="full"><small>Reliver</small>${esc(a.reliver_name || "-")} ${esc(a.reliver_designation || "")} ${esc(a.reliver_id || "")}</div></div>
+  <h4>Approval history</h4>${hist.length ? hist.map(h => `<div class="hs"><b>${esc(h.stage)}</b> · ${esc(h.action)} · ${esc(h.actor_name)} (${esc(h.actor_emp_id)}) · ${new Date(h.created_at).toLocaleString("en-GB")}<br>${esc(h.comments)}</div>`).join("") : "<p class='empty'>None yet</p>"}
+  ${act ? `<h4>Your decision</h4><label for="cm">Comment (required)</label><textarea id="cm"></textarea><div class="row"><button class="btn g" data-x="approve">Approve</button><button class="btn r" data-x="reject">Reject</button><button class="btn y" data-x="return">Return for correction</button></div>` : ""}
+  <div class="row"><button class="btn s" id="cl">Close</button></div>`);
+  $("#cl").onclick = closeM;
+  $$("[data-x]", $("#modal")).forEach(b => b.onclick = guard(async () => {
+    const c = $("#cm").value.trim(); if (!c) throw new Error("Comment is required.");
+    await ok(sb.rpc("act_on_leave", { p_app: id, p_action: b.dataset.x, p_comment: c })); closeM(); toast("Done."); route();
+  }));
+}
+H.view = d => openApp(d.id);
+const appRows = (L, emp) => L.map(a => `<tr><td>${fd(a.submitted_at)}</td>${emp ? `<td>${esc(a.emp_code)}</td><td>${esc(a.emp_name)}</td><td>${esc(a.designation)}</td><td>${esc(a.project_code)}</td>` : ""}<td>${a.leave_type === "sick" ? "Sick" : "Casual"}</td><td>${fd(a.start_date)} – ${fd(a.end_date)}</td><td>${n2(a.chargeable_days)}</td><td>${badge(a.status)}</td>
+  <td class="nw"><button class="btn s" data-a="view" data-id="${a.id}">View</button>${!emp && a.status === "returned" ? ` <button class="btn s g" data-a="edit" data-id="${a.id}">Edit</button>` : ""}${!emp && ["pending_accountant", "returned"].includes(a.status) ? ` <button class="btn s r" data-a="cancel" data-id="${a.id}">Cancel</button>` : ""}</td></tr>`).join("");
+
+/* ---------- Employee ---------- */
+let EDIT = null;
+async function empView() {
+  const yr = new Date().getFullYear();
+  const [apps, bal] = await Promise.all([ok(sb.from("leave_applications").select("*").eq("employee_id", me.id).order("submitted_at", { ascending: false })), ok(sb.rpc("leave_balance", { p_emp: me.id, p_year: yr }))]);
+  D.apps = apps; const b = bal[0] || {}, cnt = s => apps.filter(a => s.some(x => a.status.startsWith(x))).length;
+  const el = new Date(me.joining_date); el.setFullYear(el.getFullYear() + 1);
+  const pj = await ok(sb.from("projects").select("code,name").eq("code", me.project_code)); D.pj = pj;
+  const e = EDIT || {};
+  shell("Employee Dashboard", `<div class="card"><h3>My information</h3><div class="kv"><div><small>Employee ID</small>${esc(me.emp_id)}</div><div><small>Name</small>${esc(me.full_name)}</div><div><small>Designation</small>${esc(me.designation)}</div><div><small>Project</small>${esc(pname(me.project_code))}</div><div><small>Date of joining</small>${fd(me.joining_date)}</div><div><small>Contact</small>${esc(me.contact)}</div><div><small>Leave eligibility from</small>${fd(el)}</div></div></div>
+  <div class="cards">${card(n2(b.entitlement), `Entitlement ${yr}`)}${card(n2(b.approved), "Approved leave", "g")}${card(n2(b.available), "Available balance", "g")}${card(cnt(["pending"]), "Pending applications", "y")}${card(cnt(["rejected"]), "Rejected", "r")}</div>
+  <div class="card"><h3>${EDIT ? "Correct and resubmit leave" : "Apply for leave"}</h3><p class="sub">Fridays, Saturdays and government holidays are not counted.</p>
+  <div class="f"><div><label for="lt">Type of Leave</label><select id="lt"><option value="casual">Casual Leave</option><option value="sick">Sick Leave</option></select></div><div><label for="lc">Contact No during leave</label><input id="lc" type="tel" value="${esc(e.contact || me.contact)}"></div>
+  <div><label for="lf">From Date</label><input id="lf" type="date" value="${e.start_date || ""}"></div><div><label for="lu">Till Date</label><input id="lu" type="date" value="${e.end_date || ""}"></div>
+  <div class="full total"><div><small>Total chargeable days</small><strong id="ld">0 Days</strong></div><small id="lb"></small></div>
+  <div class="full"><label for="lr">Reason of Leave</label><textarea id="lr">${esc(e.reason || "")}</textarea></div><div class="full"><label for="la">Leave Address</label><input id="la" value="${esc(e.leave_address || "")}"></div>
+  <div><label for="rn">Reliver Name</label><input id="rn" value="${esc(e.reliver_name || "")}"></div><div><label for="ri">Reliver ID</label><input id="ri" value="${esc(e.reliver_id || "")}"></div><div class="full"><label for="rd">Reliver Designation</label><input id="rd" value="${esc(e.reliver_designation || "")}"></div></div>
+  <div class="actions"><button class="btn" id="sub">${EDIT ? "Resubmit" : "Submit your Leave"}</button></div></div>
+  <div class="card"><h3>My applications</h3>${tw(["Submitted", "Type", "Period", "Days", "Status", ""], appRows(apps, false))}</div>`);
+  if (EDIT) $("#lt").value = e.leave_type;
+  const calc = guard(async () => { const s = $("#lf").value, u = $("#lu").value; if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return } const r = (await ok(sb.rpc("leave_breakdown", { s, e: u })))[0]; $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.weekly_off} weekly off · ${r.holiday} holiday` });
+  $("#lf").onchange = $("#lu").onchange = calc; calc();
+  $("#sub").onclick = guard(async () => {
+    await ok(sb.rpc("submit_leave", { p_type: $("#lt").value, p_start: $("#lf").value, p_end: $("#lu").value, p_reason: $("#lr").value, p_address: $("#la").value, p_contact: $("#lc").value, p_rel_name: $("#rn").value, p_rel_des: $("#rd").value, p_rel_id: $("#ri").value, p_resubmit: EDIT ? EDIT.id : null }));
+    EDIT = null; toast("Leave application submitted."); empView();
+  });
+}
+H.edit = d => { EDIT = D.apps.find(a => a.id === d.id); empView() };
+H.cancel = async d => { await ok(sb.rpc("cancel_leave", { p_app: d.id })); toast("Application cancelled."); empView() };
+
+/* ---------- Accountant / Engineer / Regional Head ---------- */
+let AT = "p";
+async function apprView() {
+  const all = (await ok(sb.from("leave_applications").select("*").order("submitted_at", { ascending: false }))).filter(a => a.employee_id !== me.id);
+  const mine = STG[me.role], P = all.filter(a => a.status === mine), order = Object.values(STG).concat(["pending_hr", "approved"]), idx = order.indexOf(mine);
+  const moved = all.filter(a => order.indexOf(a.status) > idx).length, rej = all.filter(a => a.status === "rejected").length;
+  const list = AT === "p" ? P : all;
+  shell(ROLE[me.role] + " Dashboard", `<div class="cards">${card(P.length, "Pending for me", "y")}${card(moved, "Approved and forwarded", "g")}${card(rej, "Rejected", "r")}${card(all.length, "Total assigned")}</div>
+  <div class="tabs"><button class="tab" data-a="at" data-v="p" aria-selected="${AT === "p"}">Pending</button><button class="tab" data-a="at" data-v="a" aria-selected="${AT === "a"}">All assigned</button></div>
+  <div class="card">${tw(["Submitted", "Emp ID", "Name", "Designation", "Project", "Type", "Period", "Days", "Status", ""], appRows(list, true))}</div>`);
+}
+H.at = d => { AT = d.v; apprView() };
+
+/* ---------- HR Admin ---------- */
+const loadD = async () => {
+  const R = await Promise.all(["profiles", "projects", "project_assignments", "designations", "holidays"].map(t => sb.from(t).select("*")).concat([sb.from("leave_applications").select("*").order("submitted_at", { ascending: false })]));
+  R.forEach(r => { if (r.error) throw r.error });
+  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort((a, b) => a.id - b.id), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), ap: R[5].data };
+};
+const nm = id => (D.pf.find(p => p.id === id) || {}).full_name || "-";
+const srch = ph => `<input class="sq" placeholder="${ph}" style="margin-bottom:12px">`;
+const hideRows = () => $$(".sq").forEach(i => i.oninput = () => { const q = i.value.toLowerCase(); $$("tr[data-s]").forEach(r => r.hidden = !r.dataset.s.includes(q)) });
+async function hrView(tab) {
+  if (tab) HT = tab; await loadD();
+  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
+  shell("HR Admin Dashboard", `<div class="tabs">${T.map(t => `<button class="tab" data-a="ht" data-v="${t[0]}" aria-selected="${HT === t[0]}">${t[1]}</button>`).join("")}</div><div class="card" id="pane"></div>`);
+  $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind();
+}
+H.ht = d => hrView(d.v);
+const act = (a, t, i = "id", x = "") => `<button class="btn s ${x}" data-a="${a}" data-${i}="${t}">`;
+const TABS = {
+  ov() {
+    const ap = D.ap, c = s => ap.filter(a => a.status === s).length, emp = D.pf.filter(p => p.role !== "hr_admin");
+    const W = ap.filter(a => a.status === "pending_hr");
+    return `<div class="cards">${card(emp.length, "Total employees")}${card(emp.filter(p => p.status === "active").length, "Active", "g")}${card(emp.filter(p => p.status === "inactive").length, "Inactive")}${card(emp.filter(p => p.status === "pending").length, "Pending registrations", "y")}${card(D.pj.length, "Projects")}${card(ap.length, "Total applications")}
+    ${card(c("pending_accountant"), "Pending Accountant", "y")}${card(c("pending_engineer"), "Pending Engineer", "y")}${card(c("pending_regional_head"), "Pending Regional Head", "y")}${card(W.length, "Pending HR", "y")}${card(c("approved"), "Approved", "g")}${card(c("rejected"), "Rejected", "r")}</div>
+    <h3>Waiting for your final approval</h3>${tw(["Submitted", "Emp ID", "Name", "Designation", "Project", "Type", "Period", "Days", "Status", ""], appRows(W, true))}`;
+  },
+  reg() {
+    const L = D.pf.filter(p => p.status === "pending");
+    return tw(["ID", "Name", "Designation", "Project", "Contact", "Give permission", ""], L.map(u => `<tr><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td><span class="b y">${esc(u.designation)}</span></td><td>${esc(pname(u.project_code))}</td><td>${esc(u.contact)}</td>
+    <td><select id="p_${u.id}">${Object.keys(ROLE).filter(r => r !== "hr_admin").map(r => `<option value="${r}"${r === guess(u.designation) ? " selected" : ""}>${ROLE[r]}</option>`).join("")}</select></td><td class="nw">${act("rok", u.id, "id", "g")}Approve</button> ${act("rno", u.id, "id", "r")}Reject</button></td></tr>`).join(""));
+  },
+  emp() {
+    return srch("Search by ID, name, designation or project") + tw(["ID", "Name", "Designation", "Project", "Permission", "Status", ""], D.pf.filter(p => p.role !== "hr_admin").map(u => `<tr data-s="${esc([u.emp_id, u.full_name, u.designation, u.project_code].join(" ").toLowerCase())}"><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.designation)}</td><td>${esc(u.project_code || "-")}</td><td>${ROLE[u.role]}</td><td><span class="b ${u.status === "active" ? "g" : u.status === "pending" ? "y" : "x"}">${u.status}</span></td>
+    <td class="nw">${act("eed", u.id)}Edit</button> ${u.status === "active" || u.status === "inactive" ? act("etg", u.id, "id", "y") + (u.status === "active" ? "Deactivate" : "Activate") + "</button> " : ""}${act("epn", u.id)}Reset PIN</button> ${act("edl", u.id, "id", "r")}Delete</button></td></tr>`).join(""));
+  },
+  prj() {
+    return `<div class="f" style="grid-template-columns:1fr 2fr 3fr auto;align-items:end"><div><label for="nc">Code</label><input id="nc" placeholder="ANTM"></div><div><label for="nn">Project Name</label><input id="nn"></div><div><label for="na">Address</label><input id="na"></div><button class="btn s" data-a="padd">Add</button></div>
+    <div class="hint">Add many projects from Excel (.xlsx) or CSV. Row 1 headings: <b>Code</b>, <b>Name</b>, <b>Address</b>. Existing codes are updated.<br><input type="file" id="fx" accept=".xlsx,.xls,.csv" style="margin-top:8px"></div><p class="sub">${D.pj.length} projects, sorted by code</p>` + srch("Search by code, name or address") +
+      tw(["Code", "Name", "Address", "Status", ""], D.pj.map(x => `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b></td><td>${esc(x.name)}</td><td>${esc(x.address)}</td><td><span class="b ${x.is_active ? "g" : "x"}">${x.is_active ? "Active" : "Inactive"}</span></td><td class="nw">${act("ptg", x.code, "c")}${x.is_active ? "Deactivate" : "Activate"}</button> ${act("pdl", x.code, "c", "r")}Delete</button></td></tr>`).join(""));
+  },
+  apr() {
+    const op = (r, sel) => `<option value="">Not assigned</option>` + D.pf.filter(p => p.role === r && p.status === "active").map(p => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.full_name)} (${esc(p.emp_id)})</option>`).join("");
+    return `<p class="sub" style="text-align:left">One Accountant, one Project Engineer and one Regional Head per project. Only people you approved with that permission appear. Applications already submitted keep their original route.</p>` + srch("Search project") +
+      tw(["Project", "Accountant", "Project Engineer", "Regional Head"], D.pj.map(x => { const a = D.as.find(y => y.project_code === x.code) || {}; return `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b><br><small>${esc(x.name)}</small></td>${[["accountant", "accountant_id"], ["engineer", "engineer_id"], ["regional_head", "regional_head_id"]].map(k => `<td><select data-c="asg" data-p="${esc(x.code)}" data-k="${k[0]}">${op(k[0], a[k[1]])}</select></td>`).join("")}</tr>` }).join(""));
+  },
+  async trf() {
+    const L = (await ok(sb.from("audit_logs").select("*").eq("action", "transfer").order("created_at", { ascending: false }).limit(20)));
+    return `<p class="sub" style="text-align:left">Move an Accountant or Project Engineer to another project. Old applications keep their original approvers.</p>${pdl(D.pj)}
+    <div class="f"><div><label for="tp">Person</label><select id="tp">${D.pf.filter(p => p.status === "active" && ["accountant", "engineer"].includes(p.role)).map(u => `<option value="${u.id}">${esc(u.full_name)} · ${ROLE[u.role]} · ${esc(u.project_code || "-")}</option>`).join("")}</select></div><div><label for="tc">New project</label><input id="tc" list="pl" placeholder="e.g. EDNB"></div></div>
+    <div class="actions"><button class="btn" data-a="trf">Transfer</button></div><h3>Transfer history</h3>${L.length ? "<ul>" + L.map(l => `<li>${fd(l.created_at)}: ${esc(nm(l.details.user))} moved ${esc(l.details.from || "-")} → ${esc(l.details.to)}</li>`).join("") + "</ul>" : "<p class='empty'>No transfers yet.</p>"}`;
+  },
+  des() {
+    return `<p class="sub" style="text-align:left">These designations appear in the registration form.</p><div class="f" style="grid-template-columns:3fr auto;align-items:end"><div><label for="nd">New designation</label><input id="nd"></div><button class="btn s" data-a="dadd">Add</button></div>
+    <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px">${D.ds.map(d => `<span class="b b" style="font-size:13px;padding:6px 12px">${esc(d.name)} <button class="lnk" data-a="ddel" data-id="${d.id}" style="color:var(--red)" aria-label="Remove">×</button></span>`).join("")}</div>`;
+  },
+  hol() {
+    const y = HY, L = D.ho.filter(h => h.hdate.startsWith(y));
+    return `<div class="f" style="grid-template-columns:1fr 1fr 2fr auto;align-items:end"><div><label for="hy">Year</label><input id="hy" type="number" value="${y}" data-c="hy"></div><div><label for="hd">Date</label><input id="hd" type="date"></div><div><label for="hn">Holiday name</label><input id="hn"></div><button class="btn s" data-a="hsave">Save</button></div><input type="hidden" id="ho">
+    <p class="sub" style="text-align:left">${L.length} government holidays in ${y}. Fridays and Saturdays are excluded automatically.</p>` + tw(["Date", "Day", "Name", ""], L.map(h => `<tr><td>${fd(h.hdate)}</td><td>${new Date(h.hdate + "T00:00:00").toLocaleDateString("en-GB", { weekday: "long" })}</td><td>${esc(h.name)}</td><td class="nw">${act("hed", h.hdate, "d")}Edit</button> ${act("hdl", h.hdate, "d", "r")}Delete</button></td></tr>`).join(""));
+  },
+  lv() {
+    const yrs = [...new Set(D.ap.map(a => a.start_date.slice(0, 4)))].sort();
+    return `<div class="f fl"><div><label>Search</label><input data-f="q" placeholder="ID, name, designation, project, approver" value="${esc(F.q)}"></div><div><label>Status</label><select data-f="st"><option value="">All</option>${Object.keys(ST).map(s => `<option value="${s}"${F.st === s ? " selected" : ""}>${ST[s][0]}</option>`).join("")}</select></div>
+    <div><label>Year</label><select data-f="yr"><option value="">All</option>${yrs.map(y => `<option${F.yr === y ? " selected" : ""}>${y}</option>`).join("")}</select></div><div><label>Project</label><select data-f="pj"><option value="">All</option>${D.pj.map(p => `<option value="${esc(p.code)}"${F.pj === p.code ? " selected" : ""}>${esc(p.code)}</option>`).join("")}</select></div>
+    <div><label>Leave starts from</label><input type="date" data-f="from" value="${F.from}"></div><div><label>Leave starts until</label><input type="date" data-f="to" value="${F.to}"></div>
+    <div><label>Sort by</label><select data-f="sort"><option value="sub"${F.sort === "sub" ? " selected" : ""}>Submitted date (new first)</option><option value="start"${F.sort === "start" ? " selected" : ""}>Leave start date</option><option value="end"${F.sort === "end" ? " selected" : ""}>Leave end date</option><option value="id"${F.sort === "id" ? " selected" : ""}>Employee ID</option></select></div><div style="align-self:end"><button class="btn g" data-a="xl">Export to Excel</button></div></div><div id="lvt"></div>`;
+  }
+};
+let HY = new Date().getFullYear(), F = { q: "", st: "", yr: "", pj: "", from: "", to: "", sort: "sub" };
+const filtered = () => {
+  const q = F.q.toLowerCase(); let L = D.ap.filter(a => (!F.st || a.status === F.st) && (!F.yr || a.start_date.startsWith(F.yr)) && (!F.pj || a.project_code === F.pj) && (!F.from || a.start_date >= F.from) && (!F.to || a.start_date <= F.to) &&
+    (!q || [a.emp_code, a.emp_name, a.designation, a.project_code, nm(a.accountant_id), nm(a.engineer_id), nm(a.regional_head_id)].join(" ").toLowerCase().includes(q)));
+  const k = { sub: a => a.submitted_at, start: a => a.start_date, end: a => a.end_date, id: a => a.emp_code }[F.sort];
+  return L.sort((a, b) => F.sort === "sub" ? (k(b) > k(a) ? 1 : -1) : (k(a) > k(b) ? 1 : -1));
+};
+const lvDraw = () => { const L = filtered(); $("#lvt").innerHTML = `<p class="sub" style="text-align:left">${L.length} records</p>` + tw(["Submitted", "Emp ID", "Name", "Designation", "Project", "Type", "Period", "Days", "Status", ""], appRows(L, true)) };
+const lvBind = () => { lvDraw(); $$("[data-f]").forEach(i => i.oninput = i.onchange = () => { F[i.dataset.f] = i.value; lvDraw() }) };
+H.xl = async () => {
+  const list = filtered(); if (!list.length) throw new Error("No records to export.");
+  const ids = list.map(a => a.id), hist = [];
+  for (let i = 0; i < ids.length; i += 80) hist.push(...await ok(sb.from("approval_history").select("*").in("application_id", ids.slice(i, i + 80))));
+  const keys = [...new Set(list.map(a => a.employee_id + "|" + a.start_date.slice(0, 4)))], bal = {};
+  await Promise.all(keys.map(async k => { const [e, y] = k.split("|"); bal[k] = (await ok(sb.rpc("leave_balance", { p_emp: e, p_year: +y })))[0] || {} }));
+  const cm = (a, st) => { const h = hist.filter(x => x.application_id === a.id && x.stage === st).sort((p, q) => p.created_at.localeCompare(q.created_at)).pop(); return h ? `${h.actor_name} (${h.action}): ${h.comments}` : "" };
+  const dt = d => d ? new Date(d.length === 10 ? d + "T00:00:00" : d) : null;
+  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Government Holidays", 14], ["Total Chargeable Leave Days", 14], ["Accumulated Leave Entitlement", 15], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Regional Head Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Leave Records"); ws.columns = C.map(c => ({ header: c[0], width: c[1] }));
+  list.forEach((a, i) => { const b = bal[a.employee_id + "|" + a.start_date.slice(0, 4)] || {}, p = D.pj.find(x => x.code === a.project_code);
+    ws.addRow([i + 1, a.emp_code, a.emp_name, a.designation, p ? p.name : a.project_code, dt(a.joining_date), a.leave_type === "sick" ? "Sick" : "Casual", dt(a.start_date), dt(a.end_date), a.total_calendar_days, a.weekly_off_days, a.holiday_days, Number(a.chargeable_days), Number(b.entitlement || 0), Number(b.approved || 0), Number(b.available || 0), dt(a.submitted_at), ST[a.status][0], cm(a, "Accountant"), cm(a, "Project Engineer"), cm(a, "Regional Head"), cm(a, "HR Admin"), dt(a.final_date)]) });
+  const hr = ws.getRow(1); hr.height = 36; hr.eachCell(c => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF307DEF" } }; c.alignment = { vertical: "middle", horizontal: "center", wrapText: true } });
+  [6, 8, 9, 17].forEach(n => ws.getColumn(n).numFmt = "dd-mmm-yyyy"); ws.getColumn(23).numFmt = "dd-mmm-yyyy"; [13, 14, 15, 16].forEach(n => ws.getColumn(n).numFmt = "0.00");
+  ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: C.length } };
+  const buf = await wb.xlsx.writeBuffer(), a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  a.download = "Leave_Records_" + new Date().toISOString().slice(0, 10) + ".xlsx"; a.click(); toast("Excel file created.");
+};
+/* HR handlers */
+H.rok = async d => { await ok(sb.rpc("hr_review_registration", { p_user: d.id, p_approve: true, p_role: $("#p_" + d.id).value })); toast("Approved."); hrView() };
+H.rno = async d => { await ok(sb.rpc("hr_review_registration", { p_user: d.id, p_approve: false, p_role: "employee" })); toast("Rejected."); hrView() };
+H.etg = async d => { const u = D.pf.find(p => p.id === d.id); await ok(sb.from("profiles").update({ status: u.status === "active" ? "inactive" : "active" }).eq("id", d.id)); hrView() };
+H.eed = d => {
+  const u = D.pf.find(p => p.id === d.id);
+  modal(`<h3>Edit ${esc(u.emp_id)}</h3>${pdl(D.pj)}<div class="f"><div class="full"><label for="en">Name</label><input id="en" value="${esc(u.full_name)}"></div><div class="full"><label for="ed">Designation</label><select id="ed">${D.ds.map(x => `<option${x.name === u.designation ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+  <div class="full"><label for="ep">Project</label><input id="ep" list="pl" value="${esc(u.project_code || "")}"></div><div><label for="ec">Contact</label><input id="ec" value="${esc(u.contact)}"></div><div><label for="er">Permission</label><select id="er">${Object.keys(ROLE).filter(r => r !== "hr_admin").map(r => `<option value="${r}"${r === u.role ? " selected" : ""}>${ROLE[r]}</option>`).join("")}</select></div></div>
+  <div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => {
+    const pc = pcode($("#ep").value, D.pj); if (!pc) throw new Error("Choose a valid project.");
+    await ok(sb.from("profiles").update({ full_name: $("#en").value.trim(), designation: $("#ed").value, project_code: pc, contact: $("#ec").value.trim(), role: $("#er").value }).eq("id", u.id));
+    if ($("#er").value !== u.role) for (const c of ["accountant_id", "engineer_id", "regional_head_id"]) await ok(sb.from("project_assignments").update({ [c]: null }).eq(c, u.id));
+    closeM(); toast("Saved."); hrView();
+  });
+};
+H.epn = d => { modal(`<h3>Reset PIN</h3><label for="np">New 4-digit PIN</label><input id="np" maxlength="4" inputmode="numeric"><div class="row"><button class="btn" id="sv">Reset</button><button class="btn s" id="cl">Cancel</button></div>`); $("#cl").onclick = closeM; $("#sv").onclick = guard(async () => { const p = $("#np").value; if (!/^\d{4}$/.test(p)) throw new Error("PIN must be 4 digits."); await ok(sb.rpc("hr_reset_pin", { p_user: d.id, p_password: pw(p) })); closeM(); toast("PIN changed.") }) };
+H.edl = d => { const u = D.pf.find(p => p.id === d.id); modal(`<h3>Delete ${esc(u.full_name)}?</h3><p>This cannot be undone. Employees with leave history cannot be deleted. Deactivate them instead.</p><div class="row"><button class="btn r" id="sv">Yes, delete</button><button class="btn s" id="cl">Cancel</button></div>`); $("#cl").onclick = closeM; $("#sv").onclick = guard(async () => { await ok(sb.rpc("hr_delete_employee", { p_user: d.id })); closeM(); toast("Deleted."); hrView() }) };
+H.padd = async () => { const c = $("#nc").value.trim().toUpperCase(), n = $("#nn").value.trim(); if (!c || !n) throw new Error("Code and name are required."); await ok(sb.from("projects").insert({ code: c, name: n, address: $("#na").value.trim() })); toast("Project added."); hrView() };
+H.ptg = async d => { const p = D.pj.find(x => x.code === d.c); await ok(sb.from("projects").update({ is_active: !p.is_active }).eq("code", d.c)); hrView() };
+H.pdl = async d => { await ok(sb.from("projects").delete().eq("code", d.c)); toast("Deleted."); hrView() };
+CH.asg = async (d, el) => { await ok(sb.rpc("hr_assign", { p_project: d.p, p_slot: d.k, p_user: el.value || null })); toast("Assignment saved."); hrView() };
+H.trf = async () => { const c = pcode($("#tc").value, D.pj); if (!c) throw new Error("Choose a project from the list."); await ok(sb.rpc("hr_transfer", { p_user: $("#tp").value, p_project: c })); toast("Transfer done."); hrView() };
+H.dadd = async () => { const v = $("#nd").value.trim(); if (!v) return; await ok(sb.from("designations").insert({ name: v })); hrView() };
+H.ddel = async d => { await ok(sb.from("designations").delete().eq("id", d.id)); hrView() };
+CH.hy = (d, el) => { HY = el.value; hrView() };
+H.hed = d => { const h = D.ho.find(x => x.hdate === d.d); $("#hd").value = h.hdate; $("#hn").value = h.name; $("#ho").value = h.hdate };
+H.hsave = async () => { const d = $("#hd").value, n = $("#hn").value.trim(), o = $("#ho").value; if (!d || !n) throw new Error("Date and name are required."); if (o && o !== d) await ok(sb.from("holidays").delete().eq("hdate", o)); await ok(sb.from("holidays").upsert({ hdate: d, name: n })); HY = d.slice(0, 4); toast("Holiday saved."); hrView() };
+H.hdl = async d => { await ok(sb.from("holidays").delete().eq("hdate", d.d)); hrView() };
+document.addEventListener("change", guard(async e => {
+  if (e.target.id !== "fx" || !e.target.files[0]) return;
+  const wb = XLSX.read(await e.target.files[0].arrayBuffer(), { type: "array" }), rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }), out = {};
+  rows.forEach(o => { const g = k => { const key = Object.keys(o).find(x => x.toLowerCase().replace(/[^a-z]/g, "").includes(k)); return key ? String(o[key]).trim() : "" }; const code = g("code").toUpperCase(); if (code) out[code] = { code, name: g("name") || code, address: g("address") } });
+  const L = Object.values(out); if (!L.length) throw new Error("No rows found. Row 1 must have: Code, Name, Address.");
+  for (let i = 0; i < L.length; i += 200) await ok(sb.from("projects").upsert(L.slice(i, i + 200), { onConflict: "code" }));
+  toast(L.length + " projects imported."); hrView();
+}));
+
+/* ---------- Start ---------- */
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+boot().catch(e => { authView("login"); toast(e.message, true) });
