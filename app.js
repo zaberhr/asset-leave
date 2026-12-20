@@ -78,6 +78,7 @@ function shell(title, inner) {
   <footer>© Asset Developments &amp; Holdings Ltd</footer>`;
   $("#lo").onclick = async () => { me = null; await sb.auth.signOut(); authView("login") };
   $("#cp").onclick = changePin;
+  $("#bd").onclick = e => { const n = e.target.closest(".nt[data-t]"); if (n) goNote(n.dataset.t, n.dataset.r, n.textContent) };
   $("#bl").onclick = guard(async () => { const d = $("#bd"); d.hidden = !d.hidden; if (!d.hidden) { await sb.from("notifications").update({ is_read: true }).eq("user_id", me.id).eq("is_read", false); $("#bc").textContent = "" } });
   notes();
   $("#main").onclick = e => { const b = e.target.closest("[data-a]"); if (b && H[b.dataset.a]) guard(H[b.dataset.a])(b.dataset, b) };
@@ -101,10 +102,18 @@ function changePin() {
     closeM(); toast("PIN changed. Use the new PIN next time you log in.");
   });
 }
+const goNote = guard(async (t, r, msg) => {
+  $("#bd").hidden = true; const hr_ = me.role === "hr_admin", ap = ["accountant", "engineer", "regional_head"].includes(me.role);
+  if (t === "app" && r) return openApp(r);
+  if (t === "registration" && hr_) return hrView("reg");
+  if (/registration/i.test(msg) && hr_) return hrView("reg");          // older notifications without a saved link
+  if (/waiting for your approval/i.test(msg)) { if (ap) { AT = "p"; return apprView() } if (hr_) return hrView("ov") }
+  route();
+});
 const notes = guard(async () => {
   const L = await ok(sb.from("notifications").select("*").eq("user_id", me.id).order("created_at", { ascending: false }).limit(15));
   const u = L.filter(x => !x.is_read).length; if ($("#bc")) $("#bc").textContent = u ? u : "";
-  if ($("#bd")) $("#bd").innerHTML = L.length ? L.map(x => `<div class="nt${x.is_read ? "" : " un"}">${esc(x.message)}<small>${fd(x.created_at)}</small></div>`).join("") : `<div class="nt">No notifications</div>`;
+  if ($("#bd")) $("#bd").innerHTML = L.length ? L.map(x => `<div class="nt${x.is_read ? "" : " un"}" role="button" tabindex="0" data-t="${esc(x.ref_type || "")}" data-r="${esc(x.ref_id || "")}">${esc(x.message)}<small>${fd(x.created_at)}</small></div>`).join("") : `<div class="nt">No notifications</div>`;
 });
 setInterval(() => { if (me) notes() }, 30000);
 const card = (v, l, c = "") => `<div class="sc ${c}"><strong>${v}</strong><span>${l}</span></div>`;
