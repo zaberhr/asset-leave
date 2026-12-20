@@ -1,5 +1,5 @@
 // Caches only the app shell. Database calls (Supabase) always go to the network, so approvals are never completed offline.
-const V = "asset-leave-v2", SHELL = ["./", "index.html", "app.js", "config.js", "logo.png", "offline.html", "manifest.webmanifest"];
+const V = "asset-leave-v3", SHELL = ["./", "index.html", "app.js", "config.js", "logo.png", "offline.html", "manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x))))); self.clients.claim(); });
 self.addEventListener("fetch", e => {
