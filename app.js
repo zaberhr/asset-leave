@@ -5,11 +5,11 @@ const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 const fd = d => d ? new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "-";
 const n2 = x => Number(x || 0).toFixed(2).replace(/\.00$/, "");
 const mail = id => id.trim().toLowerCase().replace(/\s+/g, "") + "@" + CFG.domain, pw = p => p + CFG.salt;
-const ST = { pending_accountant: ["Pending Accountant", "y"], pending_engineer: ["Pending Engineer", "y"], pending_regional_head: ["Pending Regional Head", "y"], pending_hr: ["Pending HR", "b"], approved: ["Approved", "g"], rejected: ["Rejected", "r"], returned: ["Returned", "o"], cancelled: ["Cancelled", "x"] };
-const ROLE = { employee: "Employee", accountant: "Accountant", engineer: "Project Engineer", regional_head: "Regional Head", hr_admin: "HR Admin" };
+const ST = { pending_accountant: ["Pending Accountant", "y"], pending_engineer: ["Pending Engineer", "y"], pending_regional_head: ["Pending Area Incharge", "y"], pending_hr: ["Pending HR", "b"], approved: ["Approved", "g"], rejected: ["Rejected", "r"], returned: ["Returned", "o"], cancelled: ["Cancelled", "x"] };
+const ROLE = { employee: "Employee", accountant: "Accountant", engineer: "Project Engineer", regional_head: "Area Incharge", hr_admin: "HR Admin" };
 const STG = { accountant: "pending_accountant", engineer: "pending_engineer", regional_head: "pending_regional_head" };
 const badge = s => `<span class="b ${ST[s][1]}">${ST[s][0]}</span>`;
-const guess = d => /Regional Head/i.test(d) ? "regional_head" : /Accountant/i.test(d) ? "accountant" : /Engineer/i.test(d) ? "engineer" : "employee";
+const guess = d => /Regional Head|Area Incharge/i.test(d) ? "regional_head" : /Accountant/i.test(d) ? "accountant" : /Engineer/i.test(d) ? "engineer" : "employee";
 let me = null, D = {}, HT = "ov", H = {}, CH = {};
 const ok = async p => { const r = await p; if (r.error) throw r.error; return r.data };
 function toast(m, bad) { const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 4500) }
@@ -165,7 +165,7 @@ async function empView() {
 H.edit = d => { EDIT = D.apps.find(a => a.id === d.id); empView() };
 H.cancel = async d => { await ok(sb.rpc("cancel_leave", { p_app: d.id })); toast("Application cancelled."); empView() };
 
-/* ---------- Accountant / Engineer / Regional Head ---------- */
+/* ---------- Accountant / Engineer / Area Incharge ---------- */
 let AT = "p";
 async function apprView() {
   const all = (await ok(sb.from("leave_applications").select("*").order("submitted_at", { ascending: false }))).filter(a => a.employee_id !== me.id);
@@ -200,7 +200,7 @@ const TABS = {
     const ap = D.ap, c = s => ap.filter(a => a.status === s).length, emp = D.pf.filter(p => p.role !== "hr_admin");
     const W = ap.filter(a => a.status === "pending_hr");
     return `<div class="cards">${card(emp.length, "Total employees")}${card(emp.filter(p => p.status === "active").length, "Active", "g")}${card(emp.filter(p => p.status === "inactive").length, "Inactive")}${card(emp.filter(p => p.status === "pending").length, "Pending registrations", "y")}${card(D.pj.length, "Projects")}${card(ap.length, "Total applications")}
-    ${card(c("pending_accountant"), "Pending Accountant", "y")}${card(c("pending_engineer"), "Pending Engineer", "y")}${card(c("pending_regional_head"), "Pending Regional Head", "y")}${card(W.length, "Pending HR", "y")}${card(c("approved"), "Approved", "g")}${card(c("rejected"), "Rejected", "r")}</div>
+    ${card(c("pending_accountant"), "Pending Accountant", "y")}${card(c("pending_engineer"), "Pending Engineer", "y")}${card(c("pending_regional_head"), "Pending Area Incharge", "y")}${card(W.length, "Pending HR", "y")}${card(c("approved"), "Approved", "g")}${card(c("rejected"), "Rejected", "r")}</div>
     <h3>Waiting for your final approval</h3>${tw(["Submitted", "Emp ID", "Name", "Designation", "Project", "Type", "Period", "Days", "Status", ""], appRows(W, true))}`;
   },
   reg() {
@@ -219,8 +219,8 @@ const TABS = {
   },
   apr() {
     const op = (r, sel) => `<option value="">Not assigned</option>` + D.pf.filter(p => p.role === r && p.status === "active").map(p => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.full_name)} (${esc(p.emp_id)})</option>`).join("");
-    return `<p class="sub" style="text-align:left">One Accountant, one Project Engineer and one Regional Head per project. Only people you approved with that permission appear. Applications already submitted keep their original route.</p>` + srch("Search project") +
-      tw(["Project", "Accountant", "Project Engineer", "Regional Head"], D.pj.map(x => { const a = D.as.find(y => y.project_code === x.code) || {}; return `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b><br><small>${esc(x.name)}</small></td>${[["accountant", "accountant_id"], ["engineer", "engineer_id"], ["regional_head", "regional_head_id"]].map(k => `<td><select data-c="asg" data-p="${esc(x.code)}" data-k="${k[0]}">${op(k[0], a[k[1]])}</select></td>`).join("")}</tr>` }).join(""));
+    return `<p class="sub" style="text-align:left">One Accountant, one Project Engineer and one Area Incharge per project. Only people you approved with that permission appear. Applications already submitted keep their original route.</p>` + srch("Search project") +
+      tw(["Project", "Accountant", "Project Engineer", "Area Incharge"], D.pj.map(x => { const a = D.as.find(y => y.project_code === x.code) || {}; return `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b><br><small>${esc(x.name)}</small></td>${[["accountant", "accountant_id"], ["engineer", "engineer_id"], ["regional_head", "regional_head_id"]].map(k => `<td><select data-c="asg" data-p="${esc(x.code)}" data-k="${k[0]}">${op(k[0], a[k[1]])}</select></td>`).join("")}</tr>` }).join(""));
   },
   async trf() {
     const L = (await ok(sb.from("audit_logs").select("*").eq("action", "transfer").order("created_at", { ascending: false }).limit(20)));
@@ -262,10 +262,10 @@ H.xl = async () => {
   await Promise.all(keys.map(async k => { const [e, y] = k.split("|"); bal[k] = (await ok(sb.rpc("leave_balance", { p_emp: e, p_year: +y })))[0] || {} }));
   const cm = (a, st) => { const h = hist.filter(x => x.application_id === a.id && x.stage === st).sort((p, q) => p.created_at.localeCompare(q.created_at)).pop(); return h ? `${h.actor_name} (${h.action}): ${h.comments}` : "" };
   const dt = d => d ? new Date(d.length === 10 ? d + "T00:00:00" : d) : null;
-  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Government Holidays", 14], ["Total Chargeable Leave Days", 14], ["Accumulated Leave Entitlement", 15], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Regional Head Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
+  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Government Holidays", 14], ["Total Chargeable Leave Days", 14], ["Accumulated Leave Entitlement", 15], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Area Incharge Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Leave Records"); ws.columns = C.map(c => ({ header: c[0], width: c[1] }));
   list.forEach((a, i) => { const b = bal[a.employee_id + "|" + a.start_date.slice(0, 4)] || {}, p = D.pj.find(x => x.code === a.project_code);
-    ws.addRow([i + 1, a.emp_code, a.emp_name, a.designation, p ? p.name : a.project_code, dt(a.joining_date), a.leave_type === "sick" ? "Sick" : "Casual", dt(a.start_date), dt(a.end_date), a.total_calendar_days, a.weekly_off_days, a.holiday_days, Number(a.chargeable_days), Number(b.entitlement || 0), Number(b.approved || 0), Number(b.available || 0), dt(a.submitted_at), ST[a.status][0], cm(a, "Accountant"), cm(a, "Project Engineer"), cm(a, "Regional Head"), cm(a, "HR Admin"), dt(a.final_date)]) });
+    ws.addRow([i + 1, a.emp_code, a.emp_name, a.designation, p ? p.name : a.project_code, dt(a.joining_date), a.leave_type === "sick" ? "Sick" : "Casual", dt(a.start_date), dt(a.end_date), a.total_calendar_days, a.weekly_off_days, a.holiday_days, Number(a.chargeable_days), Number(b.entitlement || 0), Number(b.approved || 0), Number(b.available || 0), dt(a.submitted_at), ST[a.status][0], cm(a, "Accountant"), cm(a, "Project Engineer"), cm(a, "Area Incharge"), cm(a, "HR Admin"), dt(a.final_date)]) });
   const hr = ws.getRow(1); hr.height = 36; hr.eachCell(c => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF307DEF" } }; c.alignment = { vertical: "middle", horizontal: "center", wrapText: true } });
   [6, 8, 9, 17].forEach(n => ws.getColumn(n).numFmt = "dd-mmm-yyyy"); ws.getColumn(23).numFmt = "dd-mmm-yyyy"; [13, 14, 15, 16].forEach(n => ws.getColumn(n).numFmt = "0.00");
   ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: C.length } };
