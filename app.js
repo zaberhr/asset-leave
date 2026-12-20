@@ -118,7 +118,7 @@ async function openApp(id) {
   const b = bal[0] || {}, act = canAct(a);
   modal(`<h3>Leave application · ${esc(a.emp_name)} (${esc(a.emp_code)})</h3><p>${badge(a.status)}</p>
   <div class="kv"><div><small>Designation</small>${esc(a.designation)}</div><div><small>Project</small>${esc(pname(a.project_code))}</div><div><small>Leave type</small>${a.leave_type === "sick" ? "Sick" : "Casual"} Leave</div>
-  <div><small>Period</small>${fd(a.start_date)} to ${fd(a.end_date)}</div><div><small>Chargeable days</small><b>${n2(a.chargeable_days)}</b> (calendar ${a.total_calendar_days}, weekly off ${a.weekly_off_days}, holiday ${a.holiday_days})</div>
+  <div><small>Period</small>${fd(a.start_date)} to ${fd(a.end_date)}</div><div><small>Chargeable days</small><b>${n2(a.chargeable_days)}</b> (calendar ${a.total_calendar_days}, holidays ${a.holiday_days})</div>
   <div><small>Balance (${new Date(a.start_date).getFullYear()})</small>Entitled ${n2(b.entitlement)} · Approved ${n2(b.approved)} · Available ${n2(b.available)}</div>
   <div><small>Contact</small>${esc(a.contact)}</div><div><small>Leave address</small>${esc(a.leave_address)}</div><div class="full"><small>Reason</small>${esc(a.reason)}</div>
   <div class="full"><small>Reliver</small>${esc(a.reliver_name || "-")} ${esc(a.reliver_designation || "")} ${esc(a.reliver_id || "")}</div></div>
@@ -146,7 +146,7 @@ async function empView() {
   const e = EDIT || {};
   shell("Employee Dashboard", `<div class="card"><h3>My information</h3><div class="kv"><div><small>Employee ID</small>${esc(me.emp_id)}</div><div><small>Name</small>${esc(me.full_name)}</div><div><small>Designation</small>${esc(me.designation)}</div><div><small>Project</small>${esc(pname(me.project_code))}</div><div><small>Date of joining</small>${fd(me.joining_date)}</div><div><small>Contact</small>${esc(me.contact)}</div><div><small>Leave eligibility from</small>${fd(el)}</div></div></div>
   <div class="cards">${card(n2(b.entitlement), `Entitlement ${yr}`)}${card(n2(b.approved), "Approved leave", "g")}${card(n2(b.available), "Available balance", "g")}${card(cnt(["pending"]), "Pending applications", "y")}${card(cnt(["rejected"]), "Rejected", "r")}</div>
-  <div class="card"><h3>${EDIT ? "Correct and resubmit leave" : "Apply for leave"}</h3><p class="sub">Fridays, Saturdays and government holidays are not counted.</p>
+  <div class="card"><h3>${EDIT ? "Correct and resubmit leave" : "Apply for leave"}</h3><p class="sub">Only the holidays entered by HR are not counted.</p>
   <div class="f"><div><label for="lt">Type of Leave</label><select id="lt"><option value="casual">Casual Leave</option><option value="sick">Sick Leave</option></select></div><div><label for="lc">Contact No during leave</label><input id="lc" type="tel" value="${esc(e.contact || me.contact)}"></div>
   <div><label for="lf">From Date</label><input id="lf" type="date" value="${e.start_date || ""}"></div><div><label for="lu">Till Date</label><input id="lu" type="date" value="${e.end_date || ""}"></div>
   <div class="full total"><div><small>Total chargeable days</small><strong id="ld">0 Days</strong></div><small id="lb"></small></div>
@@ -155,7 +155,7 @@ async function empView() {
   <div class="actions"><button class="btn" id="sub">${EDIT ? "Resubmit" : "Submit your Leave"}</button></div></div>
   <div class="card"><h3>My applications</h3>${tw(["Submitted", "Type", "Period", "Days", "Status", ""], appRows(apps, false))}</div>`);
   if (EDIT) $("#lt").value = e.leave_type;
-  const calc = guard(async () => { const s = $("#lf").value, u = $("#lu").value; if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return } const r = (await ok(sb.rpc("leave_breakdown", { s, e: u })))[0]; $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.weekly_off} weekly off · ${r.holiday} holiday` });
+  const calc = guard(async () => { const s = $("#lf").value, u = $("#lu").value; if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return } const r = (await ok(sb.rpc("leave_breakdown", { s, e: u })))[0]; $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.holiday} holiday` });
   $("#lf").onchange = $("#lu").onchange = calc; calc();
   $("#sub").onclick = guard(async () => {
     await ok(sb.rpc("submit_leave", { p_type: $("#lt").value, p_start: $("#lf").value, p_end: $("#lu").value, p_reason: $("#lr").value, p_address: $("#la").value, p_contact: $("#lc").value, p_rel_name: $("#rn").value, p_rel_des: $("#rd").value, p_rel_id: $("#ri").value, p_resubmit: EDIT ? EDIT.id : null }));
@@ -234,8 +234,8 @@ const TABS = {
   },
   hol() {
     const y = HY, L = D.ho.filter(h => h.hdate.startsWith(y));
-    return `<div class="f" style="grid-template-columns:1fr 1fr 2fr auto;align-items:end"><div><label for="hy">Year</label><input id="hy" type="number" value="${y}" data-c="hy"></div><div><label for="hd">Date</label><input id="hd" type="date"></div><div><label for="hn">Holiday name</label><input id="hn"></div><button class="btn s" data-a="hsave">Save</button></div><input type="hidden" id="ho">
-    <p class="sub" style="text-align:left">${L.length} government holidays in ${y}. Fridays and Saturdays are excluded automatically.</p>` + tw(["Date", "Day", "Name", ""], L.map(h => `<tr><td>${fd(h.hdate)}</td><td>${new Date(h.hdate + "T00:00:00").toLocaleDateString("en-GB", { weekday: "long" })}</td><td>${esc(h.name)}</td><td class="nw">${act("hed", h.hdate, "d")}Edit</button> ${act("hdl", h.hdate, "d", "r")}Delete</button></td></tr>`).join(""));
+    return `<div class="f" style="grid-template-columns:1fr 1fr 1fr 2fr auto;align-items:end"><div><label for="hy">Year</label><input id="hy" type="number" value="${y}" data-c="hy"></div><div><label for="hd">Date</label><input id="hd" type="date"></div><div><label for="h2">To date (optional)</label><input id="h2" type="date"></div><div><label for="hn">Holiday name</label><input id="hn"></div><button class="btn s" data-a="hsave">Save</button></div><input type="hidden" id="ho">
+    <p class="sub" style="text-align:left">${L.length} government holidays in ${y}. Every date listed here is excluded from leave days. Nothing else is excluded automatically.</p>` + tw(["Date", "Day", "Name", ""], L.map(h => `<tr><td>${fd(h.hdate)}</td><td>${new Date(h.hdate + "T00:00:00").toLocaleDateString("en-GB", { weekday: "long" })}</td><td>${esc(h.name)}</td><td class="nw">${act("hed", h.hdate, "d")}Edit</button> ${act("hdl", h.hdate, "d", "r")}Delete</button></td></tr>`).join(""));
   },
   lv() {
     const yrs = [...new Set(D.ap.map(a => a.start_date.slice(0, 4)))].sort();
@@ -262,7 +262,7 @@ H.xl = async () => {
   await Promise.all(keys.map(async k => { const [e, y] = k.split("|"); bal[k] = (await ok(sb.rpc("leave_balance", { p_emp: e, p_year: +y })))[0] || {} }));
   const cm = (a, st) => { const h = hist.filter(x => x.application_id === a.id && x.stage === st).sort((p, q) => p.created_at.localeCompare(q.created_at)).pop(); return h ? `${h.actor_name} (${h.action}): ${h.comments}` : "" };
   const dt = d => d ? new Date(d.length === 10 ? d + "T00:00:00" : d) : null;
-  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Government Holidays", 14], ["Total Chargeable Leave Days", 14], ["Accumulated Leave Entitlement", 15], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Area Incharge Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
+  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Holidays (from Holiday tab)", 14], ["Total Chargeable Leave Days", 14], ["Accumulated Leave Entitlement", 15], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Area Incharge Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Leave Records"); ws.columns = C.map(c => ({ header: c[0], width: c[1] }));
   list.forEach((a, i) => { const b = bal[a.employee_id + "|" + a.start_date.slice(0, 4)] || {}, p = D.pj.find(x => x.code === a.project_code);
     ws.addRow([i + 1, a.emp_code, a.emp_name, a.designation, p ? p.name : a.project_code, dt(a.joining_date), a.leave_type === "sick" ? "Sick" : "Casual", dt(a.start_date), dt(a.end_date), a.total_calendar_days, a.weekly_off_days, a.holiday_days, Number(a.chargeable_days), Number(b.entitlement || 0), Number(b.approved || 0), Number(b.available || 0), dt(a.submitted_at), ST[a.status][0], cm(a, "Accountant"), cm(a, "Project Engineer"), cm(a, "Area Incharge"), cm(a, "HR Admin"), dt(a.final_date)]) });
@@ -300,7 +300,9 @@ H.dadd = async () => { const v = $("#nd").value.trim(); if (!v) return; await ok
 H.ddel = async d => { await ok(sb.from("designations").delete().eq("id", d.id)); hrView() };
 CH.hy = (d, el) => { HY = el.value; hrView() };
 H.hed = d => { const h = D.ho.find(x => x.hdate === d.d); $("#hd").value = h.hdate; $("#hn").value = h.name; $("#ho").value = h.hdate };
-H.hsave = async () => { const d = $("#hd").value, n = $("#hn").value.trim(), o = $("#ho").value; if (!d || !n) throw new Error("Date and name are required."); if (o && o !== d) await ok(sb.from("holidays").delete().eq("hdate", o)); await ok(sb.from("holidays").upsert({ hdate: d, name: n })); HY = d.slice(0, 4); toast("Holiday saved."); hrView() };
+H.hsave = async () => { const d = $("#hd").value, e = $("#h2").value || d, n = $("#hn").value.trim(), o = $("#ho").value; if (!d || !n) throw new Error("Date and name are required."); if (e < d) throw new Error("To date is before the start date.");
+  const rows = []; for (let t = new Date(d + "T00:00:00"); t <= new Date(e + "T00:00:00") && rows.length < 400; t.setDate(t.getDate() + 1)) rows.push({ hdate: t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0"), name: n });
+  if (o && o !== d) await ok(sb.from("holidays").delete().eq("hdate", o)); await ok(sb.from("holidays").upsert(rows)); HY = d.slice(0, 4); toast("Holiday saved."); hrView() };
 H.hdl = async d => { await ok(sb.from("holidays").delete().eq("hdate", d.d)); hrView() };
 document.addEventListener("change", guard(async e => {
   if (e.target.id !== "fx" || !e.target.files[0]) return;
