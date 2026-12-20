@@ -223,8 +223,8 @@ const TABS = {
   },
   prj() {
     return `<div class="f" style="grid-template-columns:1fr 2fr 3fr auto;align-items:end"><div><label for="nc">Code</label><input id="nc" placeholder="ANTM"></div><div><label for="nn">Project Name</label><input id="nn"></div><div><label for="na">Address</label><input id="na"></div><button class="btn s" data-a="padd">Add</button></div>
-    <div class="hint">Add many projects from Excel (.xlsx) or CSV. Row 1 headings: <b>Code</b>, <b>Name</b>, <b>Address</b>. Existing codes are updated.<br><input type="file" id="fx" accept=".xlsx,.xls,.csv" style="margin-top:8px"></div><p class="sub">${D.pj.length} projects, sorted by code</p>` + srch("Search by code, name or address") +
-      tw(["Code", "Name", "Address", "Status", ""], D.pj.map(x => `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b></td><td>${esc(x.name)}</td><td>${esc(x.address)}</td><td><span class="b ${x.is_active ? "g" : "x"}">${x.is_active ? "Active" : "Inactive"}</span></td><td class="nw">${act("ptg", x.code, "c")}${x.is_active ? "Deactivate" : "Activate"}</button> ${act("pdl", x.code, "c", "r")}Delete</button></td></tr>`).join(""));
+    <div class="hint">Add many projects from Excel (.xlsx) or CSV. Row 1 headings: <b>Code</b>, <b>Name</b>, <b>Address</b>. Existing codes are updated. To change codes, add an optional <b>Old Code</b> column.<br><input type="file" id="fx" accept=".xlsx,.xls,.csv" style="margin-top:8px"></div><p class="sub">${D.pj.length} projects, sorted by code</p>` + srch("Search by code, name or address") +
+      tw(["Code", "Name", "Address", "Status", ""], D.pj.map(x => `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b></td><td>${esc(x.name)}</td><td>${esc(x.address)}</td><td><span class="b ${x.is_active ? "g" : "x"}">${x.is_active ? "Active" : "Inactive"}</span></td><td class="nw">${act("ped", x.code, "c")}Edit</button> ${act("ptg", x.code, "c")}${x.is_active ? "Deactivate" : "Activate"}</button> ${act("pdl", x.code, "c", "r")}Delete</button></td></tr>`).join(""));
   },
   apr() {
     const op = (r, sel) => `<option value="">Not assigned</option>` + D.pf.filter(p => p.role === r && p.status === "active").map(p => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.full_name)} (${esc(p.emp_id)})</option>`).join("");
@@ -301,6 +301,14 @@ H.eed = d => {
 H.epn = d => { modal(`<h3>Reset PIN</h3><label for="np">New 4-digit PIN</label><input id="np" maxlength="4" inputmode="numeric"><div class="row"><button class="btn" id="sv">Reset</button><button class="btn s" id="cl">Cancel</button></div>`); $("#cl").onclick = closeM; $("#sv").onclick = guard(async () => { const p = $("#np").value; if (!/^\d{4}$/.test(p)) throw new Error("PIN must be 4 digits."); await ok(sb.rpc("hr_reset_pin", { p_user: d.id, p_password: pw(p) })); closeM(); toast("PIN changed.") }) };
 H.edl = d => { const u = D.pf.find(p => p.id === d.id); modal(`<h3>Delete ${esc(u.full_name)}?</h3><p>This cannot be undone. Employees with leave history cannot be deleted. Deactivate them instead.</p><div class="row"><button class="btn r" id="sv">Yes, delete</button><button class="btn s" id="cl">Cancel</button></div>`); $("#cl").onclick = closeM; $("#sv").onclick = guard(async () => { await ok(sb.rpc("hr_delete_employee", { p_user: d.id })); closeM(); toast("Deleted."); hrView() }) };
 H.padd = async () => { const c = $("#nc").value.trim().toUpperCase(), n = $("#nn").value.trim(); if (!c || !n) throw new Error("Code and name are required."); await ok(sb.from("projects").insert({ code: c, name: n, address: $("#na").value.trim() })); toast("Project added."); hrView() };
+H.ped = d => {
+  const p = D.pj.find(x => x.code === d.c);
+  modal(`<h3>Edit project ${esc(p.code)}</h3><div class="f"><div class="full"><label for="pc">Project Code</label><input id="pc" value="${esc(p.code)}"></div><div class="full"><label for="pn">Project Name</label><input id="pn" value="${esc(p.name)}"></div><div class="full"><label for="pa">Address</label><input id="pa" value="${esc(p.address)}"></div></div>
+  <p class="hint">If you change the code, it is replaced everywhere at once: employees, approvers, old and new leave records, reports. No data is lost.</p>
+  <div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => { const n = $("#pn").value.trim(); if (!n) throw new Error("Project name is required."); const nc = $("#pc").value.trim().toUpperCase(); if (!nc) throw new Error("Project code is required."); if (nc !== p.code) await ok(sb.rpc("hr_change_project_code", { p_old: p.code, p_new: nc })); await ok(sb.from("projects").update({ name: n, address: $("#pa").value.trim() }).eq("code", nc)); closeM(); toast("Project updated."); hrView() });
+};
 H.ptg = async d => { const p = D.pj.find(x => x.code === d.c); await ok(sb.from("projects").update({ is_active: !p.is_active }).eq("code", d.c)); hrView() };
 H.pdl = async d => { await ok(sb.from("projects").delete().eq("code", d.c)); toast("Deleted."); hrView() };
 CH.asg = async (d, el) => { await ok(sb.rpc("hr_assign", { p_project: d.p, p_slot: d.k, p_user: el.value || null })); toast("Assignment saved."); hrView() };
@@ -316,10 +324,12 @@ H.hdl = async d => { await ok(sb.from("holidays").delete().eq("hdate", d.d)); hr
 document.addEventListener("change", guard(async e => {
   if (e.target.id !== "fx" || !e.target.files[0]) return;
   const wb = XLSX.read(await e.target.files[0].arrayBuffer(), { type: "array" }), rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }), out = {};
-  rows.forEach(o => { const g = k => { const key = Object.keys(o).find(x => x.toLowerCase().replace(/[^a-z]/g, "").includes(k)); return key ? String(o[key]).trim() : "" }; const code = g("code").toUpperCase(); if (code) out[code] = { code, name: g("name") || code, address: g("address") } });
+  rows.forEach(o => { const g = (k, ex) => { const key = Object.keys(o).find(x => { const m = x.toLowerCase().replace(/[^a-z]/g, ""); return m.includes(k) && !(ex && m.includes(ex)) }); return key ? String(o[key]).trim() : "" }; const code = g("code", "old").toUpperCase(); if (code) out[code] = { code, name: g("name") || code, address: g("address"), old: g("oldcode").toUpperCase() } });
   const L = Object.values(out); if (!L.length) throw new Error("No rows found. Row 1 must have: Code, Name, Address.");
-  for (let i = 0; i < L.length; i += 200) await ok(sb.from("projects").upsert(L.slice(i, i + 200), { onConflict: "code" }));
-  toast(L.length + " projects imported."); hrView();
+  let ren = 0; for (const r of L) if (r.old && r.old !== r.code && D.pj.some(x => x.code === r.old) && !D.pj.some(x => x.code === r.code)) { await ok(sb.rpc("hr_change_project_code", { p_old: r.old, p_new: r.code })); ren++ }
+  const rows2 = L.map(r => ({ code: r.code, name: r.name, address: r.address }));
+  for (let i = 0; i < rows2.length; i += 200) await ok(sb.from("projects").upsert(rows2.slice(i, i + 200), { onConflict: "code" }));
+  toast(L.length + " projects imported" + (ren ? ", " + ren + " codes changed" : "") + "."); hrView();
 }));
 
 /* ---------- Start ---------- */
