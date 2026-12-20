@@ -39,7 +39,7 @@ async function authView(mode = "login") {
   <p class="alt">${reg ? "Already registered?" : "New employee?"} <button class="lnk" id="sw">${reg ? "Login" : "Register now"}</button></p></div>
   <footer>© Asset Developments &amp; Holdings Ltd · 91, Gulshan Avenue, Gulshan, Dhaka-1212</footer>`;
   $("#sh").onclick = () => { const p = $("#pin"); p.type = p.type === "password" ? "text" : "password"; $("#sh").textContent = p.type === "password" ? "Show" : "Hide" };
-  $("#sw").onclick = () => authView(reg ? "login" : "reg");
+  $("#sw").onclick = guard(() => authView(reg ? "login" : "reg"));
   $("#go").onclick = guard(async () => {
     const m = $("#m"), id = $("#id").value.trim(), pin = $("#pin").value; m.className = "msg";
     if (!/^[A-Za-z0-9._-]+$/.test(id)) throw new Error("Employee ID may contain only letters, numbers, dot, dash and underscore.");
@@ -292,5 +292,6 @@ document.addEventListener("change", guard(async e => {
 }));
 
 /* ---------- Start ---------- */
+window.addEventListener("unhandledrejection", e => toast((e.reason && e.reason.message) || "Something went wrong", true));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 boot().catch(e => { authView("login"); toast(e.message, true) });
