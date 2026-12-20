@@ -49,9 +49,10 @@ async function authView(mode = "login") {
       if (!$("#nm").value.trim() || !$("#dj").value || !$("#ct").value.trim()) throw new Error("Please fill in all fields.");
       if (!pc) throw new Error("Choose a project from the list.");
       if ($("#dj").value > new Date().toISOString().slice(0, 10)) throw new Error("Joining date cannot be in the future.");
-      const { error } = await sb.auth.signUp({ email: mail(id), password: pw(pin), options: { data: { emp_id: id, full_name: $("#nm").value.trim(), designation: $("#ds").value, project_code: pc, joining_date: $("#dj").value, contact: $("#ct").value.trim() } } });
+      const tmp = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "reg-tmp" } });
+      const { error } = await tmp.auth.signUp({ email: mail(id), password: pw(pin), options: { data: { emp_id: id, full_name: $("#nm").value.trim(), designation: $("#ds").value, project_code: pc, joining_date: $("#dj").value, contact: $("#ct").value.trim() } } });
       if (error) throw new Error(/registered|already|Database error/i.test(error.message) ? "This Employee ID is already registered." : error.message);
-      await sb.auth.signOut(); m.className = "msg ok"; m.textContent = "Registration sent. You can log in after HR approval.";
+      m.className = "msg ok"; m.textContent = "Registration sent. You can log in after HR approval.";
     } else {
       const L = JSON.parse(localStorage.getItem("lk") || "{}");
       if (L.until && Date.now() < L.until) throw new Error("Too many wrong attempts. Try again after a few minutes.");
@@ -73,13 +74,32 @@ async function boot() {
 const route = () => me.role === "hr_admin" ? hrView() : me.role === "employee" ? empView() : apprView();
 function shell(title, inner) {
   $("#app").innerHTML = `<header class="bar"><img src="logo.png" alt="Logo"><div class="t"><b>${title}</b><small>${esc(me.full_name)} · ${ROLE[me.role]} · ${esc(me.emp_id)}</small></div>
-  <div class="bell"><button class="btn s" id="bl" aria-label="Notifications">🔔 <span id="bc"></span></button><div id="bd" class="dd" hidden></div></div><button class="btn s r" id="lo">Logout</button></header><main id="main">${inner}</main>
+  <div class="bell"><button class="btn s" id="bl" aria-label="Notifications">🔔 <span id="bc"></span></button><div id="bd" class="dd" hidden></div></div><button class="btn s" id="cp">Change PIN</button><button class="btn s r" id="lo">Logout</button></header><main id="main">${inner}</main>
   <footer>© Asset Developments &amp; Holdings Ltd</footer>`;
-  $("#lo").onclick = async () => { await sb.auth.signOut(); me = null; authView("login") };
+  $("#lo").onclick = async () => { me = null; await sb.auth.signOut(); authView("login") };
+  $("#cp").onclick = changePin;
   $("#bl").onclick = guard(async () => { const d = $("#bd"); d.hidden = !d.hidden; if (!d.hidden) { await sb.from("notifications").update({ is_read: true }).eq("user_id", me.id).eq("is_read", false); $("#bc").textContent = "" } });
   notes();
   $("#main").onclick = e => { const b = e.target.closest("[data-a]"); if (b && H[b.dataset.a]) guard(H[b.dataset.a])(b.dataset, b) };
   $("#main").onchange = e => { const b = e.target.closest("[data-c]"); if (b && CH[b.dataset.c]) guard(CH[b.dataset.c])(b.dataset, b) };
+}
+function changePin() {
+  const inp = (id, l) => `<div><label for="${id}">${l}</label><input id="${id}" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></div>`;
+  modal(`<h3>Change PIN</h3><div class="f"><div class="full">${inp("op", "Current PIN")}</div>${inp("n1", "New PIN")}${inp("n2", "Confirm new PIN")}</div>
+  <div class="row"><button class="btn" id="sv">Change PIN</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => {
+    const o = $("#op").value, a = $("#n1").value, b = $("#n2").value;
+    if (!/^\d{4}$/.test(o) || !/^\d{4}$/.test(a)) throw new Error("PINs must be exactly 4 digits.");
+    if (a !== b) throw new Error("New PIN and confirmation do not match.");
+    if (a === o) throw new Error("New PIN must be different from the current PIN.");
+    const tmp = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "pin-tmp" } });
+    const { error: e1 } = await tmp.auth.signInWithPassword({ email: mail(me.emp_id), password: pw(o) });
+    if (e1) throw new Error("Current PIN is wrong.");
+    const { error: e2 } = await sb.auth.updateUser({ password: pw(a) });
+    if (e2) throw new Error(e2.message);
+    closeM(); toast("PIN changed. Use the new PIN next time you log in.");
+  });
 }
 const notes = guard(async () => {
   const L = await ok(sb.from("notifications").select("*").eq("user_id", me.id).order("created_at", { ascending: false }).limit(15));
@@ -292,6 +312,7 @@ document.addEventListener("change", guard(async e => {
 }));
 
 /* ---------- Start ---------- */
+sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT" && me) { me = null; authView("login"); toast("Your session ended. Please login again.", true) } });
 window.addEventListener("unhandledrejection", e => toast((e.reason && e.reason.message) || "Something went wrong", true));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 boot().catch(e => { authView("login"); toast(e.message, true) });
