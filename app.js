@@ -7,6 +7,7 @@ const n2 = x => Number(x || 0).toFixed(2).replace(/\.00$/, "");
 const mail = id => id.trim().toLowerCase().replace(/\s+/g, "") + "@" + CFG.domain, pw = p => p + CFG.salt;
 const ST = { pending_accountant: ["Pending Accountant", "y"], pending_engineer: ["Pending Engineer", "y"], pending_regional_head: ["Pending Area Incharge", "y"], pending_hr: ["Pending HR", "b"], approved: ["Approved", "g"], rejected: ["Rejected", "r"], returned: ["Returned", "o"], cancelled: ["Cancelled", "x"] };
 const ROLE = { employee: "Employee", accountant: "Accountant", engineer: "Project Engineer", regional_head: "Area Incharge", hr_admin: "HR Admin" };
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], APR = ["accountant", "engineer", "regional_head"];
 const STG = { accountant: "pending_accountant", engineer: "pending_engineer", regional_head: "pending_regional_head" };
 const badge = s => `<span class="b ${ST[s][1]}">${ST[s][0]}</span>`;
 const guess = d => /Regional Head|Area Incharge/i.test(d) ? "regional_head" : /Accountant/i.test(d) ? "accountant" : /Engineer/i.test(d) ? "engineer" : "employee";
@@ -22,22 +23,37 @@ const pdl = list => `<datalist id="pl">${list.map(p => `<option value="${esc(pl(
 const pname = c => { const p = (D.pj || []).find(x => x.code === c); return p ? `${c} · ${p.name}` : (c || "-") };
 
 /* ---------- Login / Registration ---------- */
-let PRJ = [], DSG = [];
+let PRJ = [], DSG = [], ORG = [], CAT = [], DEP = [], SEC = [];
 async function authView(mode = "login") {
   const reg = mode === "reg";
-  if (reg) [PRJ, DSG] = await Promise.all([ok(sb.from("projects").select("*").eq("is_active", true).order("code")), ok(sb.from("designations").select("name").order("id"))]);
+  if (reg) {
+    const g = t => ok(sb.from(t).select("*").eq("is_active", true).order("id"));
+    [ORG, CAT, DEP, SEC, DSG] = await Promise.all([g("organizations"), g("employee_categories"), g("departments"), g("sections"), g("designations")]);
+    PRJ = await ok(sb.from("projects").select("*").eq("is_active", true).order("code"));
+  }
   $("#app").innerHTML = `<div class="card auth"><img src="logo.png" alt="Asset Developments Leave">
   <h2>${reg ? "New employee registration" : "Employee Leave Management"}</h2>
   <p class="sub">${reg ? "HR will check your details and activate your account." : "Apply for leave, follow approvals and see your balance in one place."}</p>
   <div class="f"><div class="full"><label for="id">Employee ID</label><input id="id" autocomplete="username"></div>
   ${reg ? `<div class="full"><label for="nm">Employee Name</label><input id="nm"></div>
-  <div class="full"><label for="ds">Designation</label><select id="ds">${DSG.map(d => `<option>${esc(d.name)}</option>`).join("")}</select></div>
-  <div class="full"><label for="pj">Project (type code or name)</label><input id="pj" list="pl" placeholder="e.g. ANTM">${pdl(PRJ)}</div>
-  <div><label for="dj">Date of Joining</label><input id="dj" type="date"></div><div><label for="ct">Contact Number</label><input id="ct" type="tel"></div>` : ""}
+  <div class="full"><label for="og">Organization</label><select id="og">${ORG.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select></div>
+  <div><label for="ca">Employee Category</label><select id="ca"></select></div><div><label for="ds">Designation</label><select id="ds"></select></div>
+  <div><label for="dp">Department</label><select id="dp"></select></div><div><label for="sc">Section</label><select id="sc"></select></div>
+  <div class="full"><label for="pj">Project <span id="pr"></span></label><input id="pj" list="pl" placeholder="Type project code or name">${pdl(PRJ)}</div>
+  <div><label for="dj">Date of Joining</label><input id="dj" type="date"></div><div><label for="cd">Confirmation Date (optional)</label><input id="cd" type="date"></div>
+  <div><label for="ct">Contact Number</label><input id="ct" type="tel"></div><div><label for="em">Email (optional)</label><input id="em" type="email"></div>
+  <div class="full"><label for="ad">Address (optional)</label><input id="ad"></div>` : ""}
   <div class="full"><label for="pin">4-digit PIN</label><div class="pin"><input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password"><button type="button" id="sh">Show</button></div></div></div>
   <button class="btn w" id="go">${reg ? "Register" : "Login"}</button><div class="msg" id="m" role="alert"></div>
   <p class="alt">${reg ? "Already registered?" : "New employee?"} <button class="lnk" id="sw">${reg ? "Login" : "Register now"}</button></p></div>
   <footer>© Asset Developments &amp; Holdings Ltd · 91, Gulshan Avenue, Gulshan, Dhaka-1212</footer>`;
+  if (reg) {
+    const fill = (id, list, key, blank) => $(id).innerHTML = (blank ? `<option value="">- none -</option>` : "") + list.map(x => `<option value="${esc(x[key])}">${esc(x.name)}</option>`).join("");
+    const mark = () => { const c = CAT.find(c => c.id === +$("#ca").value); $("#pr").textContent = c && c.requires_project ? "(required)" : "(optional)" };
+    const fillSec = () => fill("#sc", SEC.filter(x => x.department_id === +$("#dp").value), "id", 1);
+    const fillOrg = () => { const o = +$("#og").value; fill("#ca", CAT.filter(c => c.organization_id === o), "id"); fill("#ds", DSG.filter(d => !d.organization_id || d.organization_id === o), "name"); fill("#dp", DEP.filter(d => d.organization_id === o), "id", 1); fillSec(); mark() };
+    $("#og").onchange = fillOrg; $("#dp").onchange = fillSec; $("#ca").onchange = mark; fillOrg();
+  }
   $("#sh").onclick = () => { const p = $("#pin"); p.type = p.type === "password" ? "text" : "password"; $("#sh").textContent = p.type === "password" ? "Show" : "Hide" };
   $("#sw").onclick = guard(() => authView(reg ? "login" : "reg"));
   $("#go").onclick = guard(async () => {
@@ -45,12 +61,13 @@ async function authView(mode = "login") {
     if (!/^[A-Za-z0-9._-]+$/.test(id)) throw new Error("Employee ID may contain only letters, numbers, dot, dash and underscore.");
     if (!/^\d{4}$/.test(pin)) throw new Error("PIN must be exactly 4 digits.");
     if (reg) {
-      const pc = pcode($("#pj").value, PRJ);
-      if (!$("#nm").value.trim() || !$("#dj").value || !$("#ct").value.trim()) throw new Error("Please fill in all fields.");
-      if (!pc) throw new Error("Choose a project from the list.");
+      const c = CAT.find(c => c.id === +$("#ca").value), pjv = $("#pj").value.trim(), pc = pjv ? pcode(pjv, PRJ) : "";
+      if (!$("#nm").value.trim() || !$("#dj").value || !$("#ct").value.trim() || !c || !$("#ds").value) throw new Error("Please fill in all required fields.");
+      if (pjv && !pc) throw new Error("Choose a project from the list.");
+      if (c.requires_project && !pc) throw new Error("Project is required for this category.");
       if ($("#dj").value > new Date().toISOString().slice(0, 10)) throw new Error("Joining date cannot be in the future.");
       const tmp = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "reg-tmp" } });
-      const { error } = await tmp.auth.signUp({ email: mail(id), password: pw(pin), options: { data: { emp_id: id, full_name: $("#nm").value.trim(), designation: $("#ds").value, project_code: pc, joining_date: $("#dj").value, contact: $("#ct").value.trim() } } });
+      const { error } = await tmp.auth.signUp({ email: mail(id), password: pw(pin), options: { data: { emp_id: id, full_name: $("#nm").value.trim(), designation: $("#ds").value, project_code: pc, joining_date: $("#dj").value, contact: $("#ct").value.trim(), organization_id: $("#og").value, category_id: $("#ca").value, department_id: $("#dp").value, section_id: $("#sc").value, confirmation_date: $("#cd").value, email: $("#em").value.trim(), address: $("#ad").value.trim() } } });
       if (error) throw new Error(/registered|already|Database error/i.test(error.message) ? "This Employee ID is already registered." : error.message);
       m.className = "msg ok"; m.textContent = "Registration sent. You can log in after HR approval.";
     } else {
@@ -69,12 +86,23 @@ async function boot() {
   if (!session) return authView("login");
   const { data: p } = await sb.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
   if (!p || p.status !== "active") { await sb.auth.signOut(); await authView("login"); toast(p?.status === "pending" ? "Your registration is waiting for HR approval." : "This account is not active.", true); return }
-  me = p; route();
+  let roles = []; try { roles = (await ok(sb.from("employee_roles").select("role").eq("profile_id", p.id))).map(x => x.role) } catch (e) { }
+  me = { ...p, roles: roles.length ? roles : [p.role] }; route();
 }
-const route = () => me.role === "hr_admin" ? hrView() : me.role === "employee" ? empView() : apprView();
+let MV = "emp";
+const route = () => {
+  if (me.role === "hr_admin") return hrView();
+  const e = me.roles.includes("employee"), a = me.roles.some(r => APR.includes(r));
+  if (a && (!e || MV === "apr")) return apprView();
+  if (e) return empView();
+  shell("Dashboard", `<div class="card"><p>No permission is assigned to your account yet. Please contact HR.</p></div>`);
+};
+const switchTabs = () => me.role !== "hr_admin" && me.roles.includes("employee") && me.roles.some(r => APR.includes(r))
+  ? `<div class="tabs"><button class="tab" data-a="mv" data-v="emp" aria-selected="${MV === "emp"}">My Leave</button><button class="tab" data-a="mv" data-v="apr" aria-selected="${MV === "apr"}">Approvals</button></div>` : "";
+H.mv = d => { MV = d.v; route() };
 function shell(title, inner) {
-  $("#app").innerHTML = `<header class="bar"><img src="logo.png" alt="Logo"><div class="t"><b>${title}</b><small>${esc(me.full_name)} · ${ROLE[me.role]} · ${esc(me.emp_id)}</small></div>
-  <div class="bell"><button class="btn s" id="bl" aria-label="Notifications">🔔 <span id="bc"></span></button><div id="bd" class="dd" hidden></div></div><button class="btn s" id="cp">Change PIN</button><button class="btn s r" id="lo">Logout</button></header><main id="main">${inner}</main>
+  $("#app").innerHTML = `<header class="bar"><img src="logo.png" alt="Logo"><div class="t"><b>${title}</b><small>${esc(me.full_name)} · ${esc(me.roles.map(r => ROLE[r]).join(", "))} · ${esc(me.emp_id)}</small></div>
+  <div class="bell"><button class="btn s" id="bl" aria-label="Notifications">🔔 <span id="bc"></span></button><div id="bd" class="dd" hidden></div></div><button class="btn s" id="cp">Change PIN</button><button class="btn s r" id="lo">Logout</button></header><main id="main">${switchTabs()}${inner}</main>
   <footer>© Asset Developments &amp; Holdings Ltd</footer>`;
   $("#lo").onclick = async () => { me = null; await sb.auth.signOut(); authView("login") };
   $("#cp").onclick = changePin;
@@ -103,7 +131,7 @@ function changePin() {
   });
 }
 const goNote = guard(async (t, r, msg) => {
-  $("#bd").hidden = true; const hr_ = me.role === "hr_admin", ap = ["accountant", "engineer", "regional_head"].includes(me.role);
+  $("#bd").hidden = true; const hr_ = me.role === "hr_admin", ap = me.roles.some(r => APR.includes(r));
   if (t === "app" && r) return openApp(r);
   if (t === "registration" && hr_) return hrView("reg");
   if (/registration/i.test(msg) && hr_) return hrView("reg");          // older notifications without a saved link
@@ -127,7 +155,7 @@ async function openApp(id) {
   const b = bal[0] || {}, act = canAct(a);
   modal(`<h3>Leave application · ${esc(a.emp_name)} (${esc(a.emp_code)})</h3><p>${badge(a.status)}</p>
   <div class="kv"><div><small>Designation</small>${esc(a.designation)}</div><div><small>Project</small>${esc(pname(a.project_code))}</div><div><small>Leave type</small>${a.leave_type === "sick" ? "Sick" : "Casual"} Leave</div>
-  <div><small>Period</small>${fd(a.start_date)} to ${fd(a.end_date)}</div><div><small>Chargeable days</small><b>${n2(a.chargeable_days)}</b> (calendar ${a.total_calendar_days}, holidays ${a.holiday_days})</div>
+  <div><small>Period</small>${fd(a.start_date)} to ${fd(a.end_date)}</div><div><small>Chargeable days</small><b>${n2(a.chargeable_days)}</b> (calendar ${a.total_calendar_days}, weekly off ${a.weekly_off_days}, holidays ${a.holiday_days})</div>
   <div><small>Balance (${new Date(a.start_date).getFullYear()})</small>Entitled ${n2(b.entitlement)} · Approved ${n2(b.approved)} · Available ${n2(b.available)}</div>
   <div><small>Contact</small>${esc(a.contact)}</div><div><small>Leave address</small>${esc(a.leave_address)}</div><div class="full"><small>Reason</small>${esc(a.reason)}</div>
   <div class="full"><small>Reliver</small>${esc(a.reliver_name || "-")} ${esc(a.reliver_designation || "")} ${esc(a.reliver_id || "")}</div></div>
@@ -147,15 +175,19 @@ const appRows = (L, emp) => L.map(a => `<tr><td>${fd(a.submitted_at)}</td>${emp 
 /* ---------- Employee ---------- */
 let EDIT = null;
 async function empView() {
+  const fresh = (await ok(sb.from("profiles").select("*").eq("id", me.id)))[0]; if (fresh) me = { ...fresh, roles: me.roles };
   const yr = new Date().getFullYear();
   const [apps, bal] = await Promise.all([ok(sb.from("leave_applications").select("*").eq("employee_id", me.id).order("submitted_at", { ascending: false })), ok(sb.rpc("leave_balance", { p_emp: me.id, p_year: yr }))]);
   D.apps = apps; const b = bal[0] || {}, cnt = s => apps.filter(a => s.some(x => a.status.startsWith(x))).length;
   const el = new Date(me.joining_date); el.setFullYear(el.getFullYear() + 1);
-  const pj = await ok(sb.from("projects").select("code,name").eq("code", me.project_code)); D.pj = pj;
+  D.pj = await ok(sb.from("projects").select("code,name").eq("code", me.project_code));
+  const nmOf = async (t, id) => id ? ((await ok(sb.from(t).select("name").eq("id", id)))[0] || {}).name || "-" : "-";
+  const [mOrg, mCat, mDep, mSec] = await Promise.all([nmOf("organizations", me.organization_id), nmOf("employee_categories", me.category_id), nmOf("departments", me.department_id), nmOf("sections", me.section_id)]);
+  const wo = (me.weekly_off || []).length ? me.weekly_off.map(d => WD[d]).join(", ") : "None";
   const e = EDIT || {};
-  shell("Employee Dashboard", `<div class="card"><h3>My information</h3><div class="kv"><div><small>Employee ID</small>${esc(me.emp_id)}</div><div><small>Name</small>${esc(me.full_name)}</div><div><small>Designation</small>${esc(me.designation)}</div><div><small>Project</small>${esc(pname(me.project_code))}</div><div><small>Date of joining</small>${fd(me.joining_date)}</div><div><small>Contact</small>${esc(me.contact)}</div><div><small>Leave eligibility from</small>${fd(el)}</div></div></div>
+  shell("Employee Dashboard", `<div class="card"><h3>My information</h3><div class="kv"><div><small>Employee ID</small>${esc(me.emp_id)}</div><div><small>Name</small>${esc(me.full_name)}</div><div><small>Designation</small>${esc(me.designation)}</div><div><small>Project</small>${esc(pname(me.project_code))}</div><div><small>Date of joining</small>${fd(me.joining_date)}</div><div><small>Contact</small>${esc(me.contact)}</div><div><small>Organization</small>${esc(mOrg)}</div><div><small>Category</small>${esc(mCat)}</div><div><small>Department</small>${esc(mDep)}</div><div><small>Section</small>${esc(mSec)}</div><div><small>Confirmation date</small>${fd(me.confirmation_date)}</div><div><small>Weekly off days</small>${esc(wo)}</div><div><small>Leave eligibility from</small>${fd(el)}</div></div></div>
   <div class="cards">${card(n2(b.entitlement), `Entitlement ${yr}`)}${card(n2(b.approved), "Approved leave", "g")}${card(n2(b.available), "Available balance", "g")}${card(cnt(["pending"]), "Pending applications", "y")}${card(cnt(["rejected"]), "Rejected", "r")}</div>
-  <div class="card"><h3>${EDIT ? "Correct and resubmit leave" : "Apply for leave"}</h3><p class="sub">Only the holidays entered by HR are not counted.</p>
+  <div class="card"><h3>${EDIT ? "Correct and resubmit leave" : "Apply for leave"}</h3><p class="sub">Your weekly off days and the holidays entered by HR are not counted.</p>
   <div class="f"><div><label for="lt">Type of Leave</label><select id="lt"><option value="casual">Casual Leave</option><option value="sick">Sick Leave</option></select></div><div><label for="lc">Contact No during leave</label><input id="lc" type="tel" value="${esc(e.contact || me.contact)}"></div>
   <div><label for="lf">From Date</label><input id="lf" type="date" value="${e.start_date || ""}"></div><div><label for="lu">Till Date</label><input id="lu" type="date" value="${e.end_date || ""}"></div>
   <div class="full total"><div><small>Total chargeable days</small><strong id="ld">0 Days</strong></div><small id="lb"></small></div>
@@ -164,7 +196,7 @@ async function empView() {
   <div class="actions"><button class="btn" id="sub">${EDIT ? "Resubmit" : "Submit your Leave"}</button></div></div>
   <div class="card"><h3>My applications</h3>${tw(["Submitted", "Type", "Period", "Days", "Status", ""], appRows(apps, false))}</div>`);
   if (EDIT) $("#lt").value = e.leave_type;
-  const calc = guard(async () => { const s = $("#lf").value, u = $("#lu").value; if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return } const r = (await ok(sb.rpc("leave_breakdown", { s, e: u })))[0]; $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.holiday} holiday` });
+  const calc = guard(async () => { const s = $("#lf").value, u = $("#lu").value; if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return } const r = (await ok(sb.rpc("leave_breakdown_emp", { p_emp: me.id, s, e: u })))[0]; $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.weekly_off} weekly off · ${r.holiday} holiday` });
   $("#lf").onchange = $("#lu").onchange = calc; calc();
   $("#sub").onclick = guard(async () => {
     await ok(sb.rpc("submit_leave", { p_type: $("#lt").value, p_start: $("#lf").value, p_end: $("#lu").value, p_reason: $("#lr").value, p_address: $("#la").value, p_contact: $("#lc").value, p_rel_name: $("#rn").value, p_rel_des: $("#rd").value, p_rel_id: $("#ri").value, p_resubmit: EDIT ? EDIT.id : null }));
@@ -174,14 +206,12 @@ async function empView() {
 H.edit = d => { EDIT = D.apps.find(a => a.id === d.id); empView() };
 H.cancel = async d => { await ok(sb.rpc("cancel_leave", { p_app: d.id })); toast("Application cancelled."); empView() };
 
-/* ---------- Accountant / Engineer / Area Incharge ---------- */
+/* ---------- Approval authorities ---------- */
 let AT = "p";
 async function apprView() {
   const all = (await ok(sb.from("leave_applications").select("*").order("submitted_at", { ascending: false }))).filter(a => a.employee_id !== me.id);
-  const mine = STG[me.role], P = all.filter(a => a.status === mine), order = Object.values(STG).concat(["pending_hr", "approved"]), idx = order.indexOf(mine);
-  const moved = all.filter(a => order.indexOf(a.status) > idx).length, rej = all.filter(a => a.status === "rejected").length;
-  const list = AT === "p" ? P : all;
-  shell(ROLE[me.role] + " Dashboard", `<div class="cards">${card(P.length, "Pending for me", "y")}${card(moved, "Approved and forwarded", "g")}${card(rej, "Rejected", "r")}${card(all.length, "Total assigned")}</div>
+  const P = all.filter(canAct), n = s => all.filter(a => a.status === s).length, list = AT === "p" ? P : all;
+  shell("Approval Dashboard", `<div class="cards">${card(P.length, "Pending for me", "y")}${card(n("approved"), "Approved", "g")}${card(n("rejected"), "Rejected", "r")}${card(n("returned"), "Returned", "y")}${card(all.length, "Total assigned")}</div>
   <div class="tabs"><button class="tab" data-a="at" data-v="p" aria-selected="${AT === "p"}">Pending</button><button class="tab" data-a="at" data-v="a" aria-selected="${AT === "a"}">All assigned</button></div>
   <div class="card">${tw(["Submitted", "Emp ID", "Name", "Designation", "Project", "Type", "Period", "Days", "Status", ""], appRows(list, true))}</div>`);
 }
@@ -189,16 +219,21 @@ H.at = d => { AT = d.v; apprView() };
 
 /* ---------- HR Admin ---------- */
 const loadD = async () => {
-  const R = await Promise.all(["profiles", "projects", "project_assignments", "designations", "holidays"].map(t => sb.from(t).select("*")).concat([sb.from("leave_applications").select("*").order("submitted_at", { ascending: false })]));
+  const T = ["profiles", "projects", "project_assignments", "designations", "holidays", "organizations", "employee_categories", "departments", "sections", "employee_roles"];
+  const R = await Promise.all(T.map(t => sb.from(t).select("*")).concat([sb.from("leave_applications").select("*").order("submitted_at", { ascending: false })]));
   R.forEach(r => { if (r.error) throw r.error });
-  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort((a, b) => a.id - b.id), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), ap: R[5].data };
+  const byId = (a, b) => a.id - b.id;
+  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort(byId), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), og: R[5].data.sort(byId), ct: R[6].data.sort(byId), dp: R[7].data.sort(byId), sc: R[8].data.sort(byId), er: R[9].data, ap: R[10].data };
 };
+const has = (p, r) => p.role === "hr_admin" ? r === "hr_admin" : D.er.some(x => x.profile_id === p.id && x.role === r);
+const onm = (list, id) => (list.find(x => x.id === id) || {}).name || "-";
+const TBL = { og: "organizations", ct: "employee_categories", dp: "departments", sc: "sections" };
 const nm = id => (D.pf.find(p => p.id === id) || {}).full_name || "-";
 const srch = ph => `<input class="sq" placeholder="${ph}" style="margin-bottom:12px">`;
 const hideRows = () => $$(".sq").forEach(i => i.oninput = () => { const q = i.value.toLowerCase(); $$("tr[data-s]").forEach(r => r.hidden = !r.dataset.s.includes(q)) });
 async function hrView(tab) {
   if (tab) HT = tab; await loadD();
-  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
+  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["org", "Organization"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
   shell("HR Admin Dashboard", `<div class="tabs">${T.map(t => `<button class="tab" data-a="ht" data-v="${t[0]}" aria-selected="${HT === t[0]}">${t[1]}</button>`).join("")}</div><div class="card" id="pane"></div>`);
   $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind();
 }
@@ -214,12 +249,25 @@ const TABS = {
   },
   reg() {
     const L = D.pf.filter(p => p.status === "pending");
-    return tw(["ID", "Name", "Designation", "Project", "Contact", "Give permission", ""], L.map(u => `<tr><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td><span class="b y">${esc(u.designation)}</span></td><td>${esc(pname(u.project_code))}</td><td>${esc(u.contact)}</td>
+    return tw(["ID", "Name", "Organization / Category", "Designation", "Project", "Contact", "Give permission", ""], L.map(u => `<tr><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td>${esc(onm(D.og, u.organization_id))}<br><small>${esc(onm(D.ct, u.category_id))}</small></td><td><span class="b y">${esc(u.designation)}</span></td><td>${esc(pname(u.project_code))}</td><td>${esc(u.contact)}</td>
     <td><select id="p_${u.id}">${Object.keys(ROLE).filter(r => r !== "hr_admin").map(r => `<option value="${r}"${r === guess(u.designation) ? " selected" : ""}>${ROLE[r]}</option>`).join("")}</select></td><td class="nw">${act("rok", u.id, "id", "g")}Approve</button> ${act("rno", u.id, "id", "r")}Reject</button></td></tr>`).join(""));
   },
   emp() {
-    return srch("Search by ID, name, designation or project") + tw(["ID", "Name", "Designation", "Project", "Permission", "Status", ""], D.pf.filter(p => p.role !== "hr_admin").map(u => `<tr data-s="${esc([u.emp_id, u.full_name, u.designation, u.project_code].join(" ").toLowerCase())}"><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.designation)}</td><td>${esc(u.project_code || "-")}</td><td>${ROLE[u.role]}</td><td><span class="b ${u.status === "active" ? "g" : u.status === "pending" ? "y" : "x"}">${u.status}</span></td>
+    return srch("Search by ID, name, designation, organization, category or project") + tw(["ID", "Name", "Designation", "Organization / Category", "Project", "Permissions", "Weekly off", "Status", ""], D.pf.filter(p => p.role !== "hr_admin").map(u => `<tr data-s="${esc([u.emp_id, u.full_name, u.designation, onm(D.og, u.organization_id), onm(D.ct, u.category_id), u.project_code].join(" ").toLowerCase())}"><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.designation)}</td><td>${esc(onm(D.og, u.organization_id))}<br><small>${esc(onm(D.ct, u.category_id))}</small></td><td>${esc(u.project_code || "-")}</td>
+    <td>${esc(D.er.filter(x => x.profile_id === u.id).map(x => ROLE[x.role]).join(", "))}</td><td>${esc((u.weekly_off || []).map(d => WD[d]).join(", ") || "-")}</td><td><span class="b ${u.status === "active" ? "g" : u.status === "pending" ? "y" : "x"}">${u.status}</span></td>
     <td class="nw">${act("eed", u.id)}Edit</button> ${u.status === "active" || u.status === "inactive" ? act("etg", u.id, "id", "y") + (u.status === "active" ? "Deactivate" : "Activate") + "</button> " : ""}${act("epn", u.id)}Reset PIN</button> ${act("edl", u.id, "id", "r")}Delete</button></td></tr>`).join(""));
+  },
+  org() {
+    const bt = (k, x) => `<button class="btn s" data-a="oren" data-k="${k}" data-id="${x.id}">Rename</button> <button class="btn s ${x.is_active ? "y" : "g"}" data-a="otg" data-k="${k}" data-id="${x.id}">${x.is_active ? "Deactivate" : "Activate"}</button>`;
+    const st = x => `<span class="b ${x.is_active ? "g" : "x"}">${x.is_active ? "Active" : "Inactive"}</span>`;
+    const ogo = D.og.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join(""), dpo = D.dp.map(d => `<option value="${d.id}">${esc(onm(D.og, d.organization_id))} · ${esc(d.name)}</option>`).join("");
+    const add = (k, inner) => `<div class="f" style="grid-template-columns:2fr 2fr auto;align-items:end;margin-bottom:14px">${inner}<button class="btn s" data-a="oadd" data-k="${k}">Add</button></div>`;
+    return `<p class="sub" style="text-align:left">Set up organizations, categories, departments and sections here. Deactivated items disappear from the registration form but old records stay.</p>
+    <h3>Organizations</h3>${add("og", `<div><label for="n_og">New organization</label><input id="n_og"></div><div></div>`)}${tw(["Name", "Status", ""], D.og.map(o => `<tr><td>${esc(o.name)}</td><td>${st(o)}</td><td class="nw">${bt("og", o)}</td></tr>`).join(""))}
+    <h3 style="margin-top:24px">Employee categories</h3>${add("ct", `<div><label for="p_ct">Organization</label><select id="p_ct">${ogo}</select></div><div><label for="n_ct">New category</label><input id="n_ct"></div>`)}
+    <label style="display:flex;gap:8px;align-items:center;font-weight:500;margin:-4px 0 12px"><input type="checkbox" id="r_ct"> Project is required at registration</label>${tw(["Organization", "Category", "Project required", "Status", ""], D.ct.map(c => `<tr><td>${esc(onm(D.og, c.organization_id))}</td><td>${esc(c.name)}</td><td>${c.requires_project ? "Yes" : "No"}</td><td>${st(c)}</td><td class="nw">${bt("ct", c)}</td></tr>`).join(""))}
+    <h3 style="margin-top:24px">Departments</h3>${add("dp", `<div><label for="p_dp">Organization</label><select id="p_dp">${ogo}</select></div><div><label for="n_dp">New department</label><input id="n_dp"></div>`)}${tw(["Organization", "Department", "Status", ""], D.dp.map(d => `<tr><td>${esc(onm(D.og, d.organization_id))}</td><td>${esc(d.name)}</td><td>${st(d)}</td><td class="nw">${bt("dp", d)}</td></tr>`).join(""))}
+    <h3 style="margin-top:24px">Sections</h3>${add("sc", `<div><label for="p_sc">Department</label><select id="p_sc">${dpo}</select></div><div><label for="n_sc">New section</label><input id="n_sc"></div>`)}${tw(["Department", "Section", "Status", ""], D.sc.map(x => { const d = D.dp.find(y => y.id === x.department_id) || {}; return `<tr><td>${esc(onm(D.og, d.organization_id))} · ${esc(d.name)}</td><td>${esc(x.name)}</td><td>${st(x)}</td><td class="nw">${bt("sc", x)}</td></tr>` }).join(""))}`;
   },
   prj() {
     return `<div class="f" style="grid-template-columns:1fr 2fr 3fr auto;align-items:end"><div><label for="nc">Code</label><input id="nc" placeholder="ANTM"></div><div><label for="nn">Project Name</label><input id="nn"></div><div><label for="na">Address</label><input id="na"></div><button class="btn s" data-a="padd">Add</button></div>
@@ -227,19 +275,21 @@ const TABS = {
       tw(["Code", "Name", "Address", "Status", ""], D.pj.map(x => `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b></td><td>${esc(x.name)}</td><td>${esc(x.address)}</td><td><span class="b ${x.is_active ? "g" : "x"}">${x.is_active ? "Active" : "Inactive"}</span></td><td class="nw">${act("ped", x.code, "c")}Edit</button> ${act("ptg", x.code, "c")}${x.is_active ? "Deactivate" : "Activate"}</button> ${act("pdl", x.code, "c", "r")}Delete</button></td></tr>`).join(""));
   },
   apr() {
-    const op = (r, sel) => `<option value="">Not assigned</option>` + D.pf.filter(p => p.role === r && p.status === "active").map(p => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.full_name)} (${esc(p.emp_id)})</option>`).join("");
-    return `<p class="sub" style="text-align:left">One Accountant, one Project Engineer and one Area Incharge per project. Only people you approved with that permission appear. Applications already submitted keep their original route.</p>` + srch("Search project") +
+    const op = (r, sel) => `<option value="">Not assigned</option>` + D.pf.filter(p => p.status === "active" && has(p, r)).map(p => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.full_name)} (${esc(p.emp_id)})</option>`).join("");
+    return `<p class="sub" style="text-align:left">One Accountant, one Project Engineer and one Area Incharge per project. Only people you gave that permission appear. Applications already submitted keep their original route.</p>` + srch("Search project") +
       tw(["Project", "Accountant", "Project Engineer", "Area Incharge"], D.pj.map(x => { const a = D.as.find(y => y.project_code === x.code) || {}; return `<tr data-s="${esc((x.code + " " + x.name + " " + x.address).toLowerCase())}"><td><b>${esc(x.code)}</b><br><small>${esc(x.name)}</small></td>${[["accountant", "accountant_id"], ["engineer", "engineer_id"], ["regional_head", "regional_head_id"]].map(k => `<td><select data-c="asg" data-p="${esc(x.code)}" data-k="${k[0]}">${op(k[0], a[k[1]])}</select></td>`).join("")}</tr>` }).join(""));
   },
   async trf() {
-    const L = (await ok(sb.from("audit_logs").select("*").eq("action", "transfer").order("created_at", { ascending: false }).limit(20)));
+    const L = await ok(sb.from("audit_logs").select("*").eq("action", "transfer").order("created_at", { ascending: false }).limit(20));
+    const ppl = []; D.pf.filter(p => p.status === "active").forEach(u => ["accountant", "engineer"].forEach(s => { if (has(u, s)) ppl.push([u, s]) }));
     return `<p class="sub" style="text-align:left">Move an Accountant or Project Engineer to another project. Old applications keep their original approvers.</p>${pdl(D.pj)}
-    <div class="f"><div><label for="tp">Person</label><select id="tp">${D.pf.filter(p => p.status === "active" && ["accountant", "engineer"].includes(p.role)).map(u => `<option value="${u.id}">${esc(u.full_name)} · ${ROLE[u.role]} · ${esc(u.project_code || "-")}</option>`).join("")}</select></div><div><label for="tc">New project</label><input id="tc" list="pl" placeholder="e.g. EDNB"></div></div>
+    <div class="f"><div><label for="tp">Person</label><select id="tp">${ppl.map(([u, s]) => `<option value="${u.id}|${s}">${esc(u.full_name)} · ${ROLE[s]} · ${esc(u.project_code || "-")}</option>`).join("")}</select></div><div><label for="tc">New project</label><input id="tc" list="pl" placeholder="e.g. EDNB"></div></div>
     <div class="actions"><button class="btn" data-a="trf">Transfer</button></div><h3>Transfer history</h3>${L.length ? "<ul>" + L.map(l => `<li>${fd(l.created_at)}: ${esc(nm(l.details.user))} moved ${esc(l.details.from || "-")} → ${esc(l.details.to)}</li>`).join("") + "</ul>" : "<p class='empty'>No transfers yet.</p>"}`;
   },
   des() {
-    return `<p class="sub" style="text-align:left">These designations appear in the registration form.</p><div class="f" style="grid-template-columns:3fr auto;align-items:end"><div><label for="nd">New designation</label><input id="nd"></div><button class="btn s" data-a="dadd">Add</button></div>
-    <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px">${D.ds.map(d => `<span class="b b" style="font-size:13px;padding:6px 12px">${esc(d.name)} <button class="lnk" data-a="ddel" data-id="${d.id}" style="color:var(--red)" aria-label="Remove">×</button></span>`).join("")}</div>`;
+    const ogo = `<option value="">All organizations</option>` + D.og.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("");
+    return `<p class="sub" style="text-align:left">These designations appear in the registration form. Choose an organization to show a designation only for that organization.</p><div class="f" style="grid-template-columns:2fr 2fr auto;align-items:end"><div><label for="nd">New designation</label><input id="nd"></div><div><label for="dorg">Organization</label><select id="dorg">${ogo}</select></div><button class="btn s" data-a="dadd">Add</button></div>
+    <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px">${D.ds.map(d => `<span class="b b" style="font-size:13px;padding:6px 12px">${esc(d.name)}${d.organization_id ? " · " + esc(onm(D.og, d.organization_id).split(" ")[0]) : ""} <button class="lnk" data-a="ddel" data-id="${d.id}" style="color:var(--red)" aria-label="Remove">×</button></span>`).join("")}</div>`;
   },
   hol() {
     const y = HY, L = D.ho.filter(h => h.hdate.startsWith(y));
@@ -286,17 +336,45 @@ H.rok = async d => { await ok(sb.rpc("hr_review_registration", { p_user: d.id, p
 H.rno = async d => { await ok(sb.rpc("hr_review_registration", { p_user: d.id, p_approve: false, p_role: "employee" })); toast("Rejected."); hrView() };
 H.etg = async d => { const u = D.pf.find(p => p.id === d.id); await ok(sb.from("profiles").update({ status: u.status === "active" ? "inactive" : "active" }).eq("id", d.id)); hrView() };
 H.eed = d => {
-  const u = D.pf.find(p => p.id === d.id);
-  modal(`<h3>Edit ${esc(u.emp_id)}</h3>${pdl(D.pj)}<div class="f"><div class="full"><label for="en">Name</label><input id="en" value="${esc(u.full_name)}"></div><div class="full"><label for="ed">Designation</label><select id="ed">${D.ds.map(x => `<option${x.name === u.designation ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
-  <div class="full"><label for="ep">Project</label><input id="ep" list="pl" value="${esc(u.project_code || "")}"></div><div><label for="ec">Contact</label><input id="ec" value="${esc(u.contact)}"></div><div><label for="er">Permission</label><select id="er">${Object.keys(ROLE).filter(r => r !== "hr_admin").map(r => `<option value="${r}"${r === u.role ? " selected" : ""}>${ROLE[r]}</option>`).join("")}</select></div></div>
+  const u = D.pf.find(p => p.id === d.id), mine = D.er.filter(x => x.profile_id === u.id).map(x => x.role);
+  const so = (list, sel, key = "id") => list.map(x => `<option value="${esc(x[key])}"${String(x[key]) === String(sel) ? " selected" : ""}>${esc(x.name)}</option>`).join("");
+  const chk = (n, v, label, on) => `<label style="display:flex;gap:6px;align-items:center;font-weight:500;margin:0"><input type="checkbox" data-${n}="${v}"${on ? " checked" : ""}> ${label}</label>`;
+  modal(`<h3>Edit ${esc(u.emp_id)}</h3>${pdl(D.pj)}<div class="f"><div class="full"><label for="en">Name</label><input id="en" value="${esc(u.full_name)}"></div>
+  <div><label for="eo">Organization</label><select id="eo">${so(D.og, u.organization_id)}</select></div><div><label for="ek">Category</label><select id="ek"></select></div>
+  <div><label for="ed">Designation</label><select id="ed">${so(D.ds, u.designation, "name")}</select></div><div><label for="ep">Project</label><input id="ep" list="pl" value="${esc(u.project_code || "")}"></div>
+  <div><label for="eg">Department</label><select id="eg"></select></div><div><label for="es">Section</label><select id="es"></select></div>
+  <div><label for="ej">Date of joining</label><input id="ej" type="date" value="${u.joining_date || ""}"></div><div><label for="ef">Confirmation date</label><input id="ef" type="date" value="${u.confirmation_date || ""}"></div>
+  <div><label for="ec">Contact</label><input id="ec" value="${esc(u.contact)}"></div><div><label for="em">Email</label><input id="em" value="${esc(u.email || "")}"></div>
+  <div class="full"><label for="ea">Address</label><input id="ea" value="${esc(u.address || "")}"></div>
+  <div class="full"><label>Weekly off days</label><div class="chk">${WD.map((n, i) => chk("w", i, n, (u.weekly_off || []).includes(i))).join("")}</div></div>
+  <div class="full"><label>Permissions</label><div class="chk">${["employee", "accountant", "engineer", "regional_head"].map(r => chk("r", r, ROLE[r], mine.includes(r))).join("")}</div></div></div>
   <div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
+  const none = `<option value="">- none -</option>`;
+  const fillS = first => $("#es").innerHTML = none + so(D.sc.filter(x => x.department_id === +$("#eg").value), first ? u.section_id : "");
+  const fill = first => { const o = +$("#eo").value; $("#ek").innerHTML = so(D.ct.filter(c => c.organization_id === o), first ? u.category_id : ""); $("#eg").innerHTML = none + so(D.dp.filter(x => x.organization_id === o), first ? u.department_id : ""); fillS(first) };
+  $("#eo").onchange = () => fill(false); $("#eg").onchange = () => fillS(false); fill(true);
   $("#cl").onclick = closeM;
   $("#sv").onclick = guard(async () => {
-    const pc = pcode($("#ep").value, D.pj); if (!pc) throw new Error("Choose a valid project.");
-    await ok(sb.from("profiles").update({ full_name: $("#en").value.trim(), designation: $("#ed").value, project_code: pc, contact: $("#ec").value.trim(), role: $("#er").value }).eq("id", u.id));
-    if ($("#er").value !== u.role) for (const c of ["accountant_id", "engineer_id", "regional_head_id"]) await ok(sb.from("project_assignments").update({ [c]: null }).eq(c, u.id));
+    const pv = $("#ep").value.trim(), pj = pv ? pcode(pv, D.pj) : null; if (pv && !pj) throw new Error("Choose a valid project.");
+    const n = x => $(x).value ? +$(x).value : null, roles = $$("[data-r]", $("#modal")).filter(c => c.checked).map(c => c.dataset.r);
+    if (!roles.length) throw new Error("Select at least one permission.");
+    await ok(sb.from("profiles").update({ full_name: $("#en").value.trim(), designation: $("#ed").value, project_code: pj, contact: $("#ec").value.trim(), email: $("#em").value.trim() || null, address: $("#ea").value.trim() || null, organization_id: n("#eo"), category_id: n("#ek"), department_id: n("#eg"), section_id: n("#es"), joining_date: $("#ej").value || u.joining_date, confirmation_date: $("#ef").value || null, weekly_off: $$("[data-w]", $("#modal")).filter(c => c.checked).map(c => +c.dataset.w) }).eq("id", u.id));
+    await ok(sb.rpc("hr_set_roles", { p_user: u.id, p_roles: roles }));
     closeM(); toast("Saved."); hrView();
   });
+};
+H.oadd = async d => {
+  const k = d.k, v = $("#n_" + k).value.trim(); if (!v) throw new Error("Name is required.");
+  if (k !== "og" && !$("#p_" + k).value) throw new Error("Add the parent item first.");
+  const row = k === "og" ? { name: v } : k === "ct" ? { name: v, organization_id: +$("#p_ct").value, requires_project: $("#r_ct").checked } : k === "dp" ? { name: v, organization_id: +$("#p_dp").value } : { name: v, department_id: +$("#p_sc").value };
+  await ok(sb.from(TBL[k]).insert(row)); toast("Added."); hrView();
+};
+H.otg = async d => { const x = D[d.k].find(r => r.id === +d.id); await ok(sb.from(TBL[d.k]).update({ is_active: !x.is_active }).eq("id", x.id)); hrView() };
+H.oren = d => {
+  const x = D[d.k].find(r => r.id === +d.id);
+  modal(`<h3>Rename</h3><label for="rn">Name</label><input id="rn" value="${esc(x.name)}"><div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => { const v = $("#rn").value.trim(); if (!v) throw new Error("Name is required."); await ok(sb.from(TBL[d.k]).update({ name: v }).eq("id", x.id)); closeM(); hrView() });
 };
 H.epn = d => { modal(`<h3>Reset PIN</h3><label for="np">New 4-digit PIN</label><input id="np" maxlength="4" inputmode="numeric"><div class="row"><button class="btn" id="sv">Reset</button><button class="btn s" id="cl">Cancel</button></div>`); $("#cl").onclick = closeM; $("#sv").onclick = guard(async () => { const p = $("#np").value; if (!/^\d{4}$/.test(p)) throw new Error("PIN must be 4 digits."); await ok(sb.rpc("hr_reset_pin", { p_user: d.id, p_password: pw(p) })); closeM(); toast("PIN changed.") }) };
 H.edl = d => { const u = D.pf.find(p => p.id === d.id); modal(`<h3>Delete ${esc(u.full_name)}?</h3><p>This cannot be undone. Employees with leave history cannot be deleted. Deactivate them instead.</p><div class="row"><button class="btn r" id="sv">Yes, delete</button><button class="btn s" id="cl">Cancel</button></div>`); $("#cl").onclick = closeM; $("#sv").onclick = guard(async () => { await ok(sb.rpc("hr_delete_employee", { p_user: d.id })); closeM(); toast("Deleted."); hrView() }) };
@@ -312,8 +390,8 @@ H.ped = d => {
 H.ptg = async d => { const p = D.pj.find(x => x.code === d.c); await ok(sb.from("projects").update({ is_active: !p.is_active }).eq("code", d.c)); hrView() };
 H.pdl = async d => { await ok(sb.from("projects").delete().eq("code", d.c)); toast("Deleted."); hrView() };
 CH.asg = async (d, el) => { await ok(sb.rpc("hr_assign", { p_project: d.p, p_slot: d.k, p_user: el.value || null })); toast("Assignment saved."); hrView() };
-H.trf = async () => { const c = pcode($("#tc").value, D.pj); if (!c) throw new Error("Choose a project from the list."); await ok(sb.rpc("hr_transfer", { p_user: $("#tp").value, p_project: c })); toast("Transfer done."); hrView() };
-H.dadd = async () => { const v = $("#nd").value.trim(); if (!v) return; await ok(sb.from("designations").insert({ name: v })); hrView() };
+H.trf = async () => { const c = pcode($("#tc").value, D.pj); if (!c) throw new Error("Choose a project from the list."); const [tu, ts] = $("#tp").value.split("|"); await ok(sb.rpc("hr_transfer", { p_user: tu, p_project: c, p_slot: ts })); toast("Transfer done."); hrView() };
+H.dadd = async () => { const v = $("#nd").value.trim(); if (!v) return; await ok(sb.from("designations").insert({ name: v, organization_id: $("#dorg").value ? +$("#dorg").value : null })); hrView() };
 H.ddel = async d => { await ok(sb.from("designations").delete().eq("id", d.id)); hrView() };
 CH.hy = (d, el) => { HY = el.value; hrView() };
 H.hed = d => { const h = D.ho.find(x => x.hdate === d.d); $("#hd").value = h.hdate; $("#hn").value = h.name; $("#ho").value = h.hdate };
