@@ -153,6 +153,7 @@ const tw = (heads, rows) => `<div class="tw"><table><tr>${heads.map(h => `<th>${
 const canAct = a => (a.status === "pending_incharge" && a.incharge_id === me.id) || (a.status === "pending_dept_head" && a.dept_head_id === me.id) || (a.status === "pending_accountant" && a.accountant_id === me.id) || (a.status === "pending_engineer" && a.engineer_id === me.id) || (a.status === "pending_regional_head" && a.regional_head_id === me.id) || (a.status === "pending_hr" && me.role === "hr_admin");
 async function openApp(id) {
   const a = (await ok(sb.from("leave_applications").select("*").eq("id", id)))[0];
+  if (!a) throw new Error("This application is not available to you.");
   const [hist, bal] = await Promise.all([ok(sb.from("approval_history").select("*").eq("application_id", id).order("created_at")), ok(sb.rpc("leave_balance", { p_emp: a.employee_id, p_year: new Date(a.start_date).getFullYear() }))]);
   const b = bal[0] || {}, act = canAct(a);
   modal(`<h3>Leave application · ${esc(a.emp_name)} (${esc(a.emp_code)})</h3><p>${badge(a.status)}</p>
