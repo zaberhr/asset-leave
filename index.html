@@ -24,7 +24,8 @@ label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
 input,select,textarea{width:100%;font:inherit;font-size:14px;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(48,125,239,.18)}
 textarea{min-height:76px;resize:vertical}
-input[type=checkbox]{width:auto;accent-color:var(--blue)}.chk{display:flex;gap:14px;flex-wrap:wrap;margin-top:4px}
+input[type=checkbox]{width:auto;accent-color:var(--blue)}.rl{position:absolute;left:0;right:0;top:100%;z-index:30;background:var(--card);border:1.5px solid var(--line);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.18);max-height:260px;overflow:auto}.ri{padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--line);font-size:14px}.ri:hover{background:var(--bsoft)}.ri small{color:var(--mute);display:block}
+.chk{display:flex;gap:14px;flex-wrap:wrap;margin-top:4px}
 .f{display:grid;grid-template-columns:1fr 1fr;gap:14px}.full{grid-column:1/-1}.fl{grid-template-columns:repeat(4,1fr);margin-bottom:14px}
 .pin{position:relative}.pin button{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--blue);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .btn{font:inherit;font-weight:600;border:0;border-radius:999px;padding:11px 24px;color:#fff;background:var(--blue);cursor:pointer;transition:transform .15s,box-shadow .15s}
