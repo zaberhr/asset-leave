@@ -8,6 +8,7 @@ const mail = id => id.trim().toLowerCase().replace(/\s+/g, "") + "@" + CFG.domai
 const ST = { pending_accountant: ["Pending Accountant", "y"], pending_engineer: ["Pending Engineer", "y"], pending_regional_head: ["Pending Area Incharge", "y"], pending_incharge: ["Pending In-Charge", "y"], pending_dept_head: ["Pending Dept./Div. Head", "y"], pending_hr: ["Pending HR", "b"], approved: ["Approved", "g"], rejected: ["Rejected", "r"], returned: ["Returned", "o"], cancelled: ["Cancelled", "x"] };
 const ROLE = { employee: "Employee", accountant: "Accountant", engineer: "Project Engineer", regional_head: "Area Incharge", incharge: "In-Charge", dept_head: "Departmental / Divisional Head", hr_admin: "HR Admin" };
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], APR = ["accountant", "engineer", "regional_head", "incharge", "dept_head"];
+const LT = { casual: "Casual", sick: "Sick", annual: "Annual" };
 const STG = { accountant: "pending_accountant", engineer: "pending_engineer", regional_head: "pending_regional_head" };
 const badge = s => `<span class="b ${ST[s][1]}">${ST[s][0]}</span>`;
 const guess = d => /Regional Head|Area Incharge/i.test(d) ? "regional_head" : /Accountant/i.test(d) ? "accountant" : /Engineer/i.test(d) ? "engineer" : "employee";
@@ -154,25 +155,39 @@ const canAct = a => (a.status === "pending_incharge" && a.incharge_id === me.id)
 async function openApp(id) {
   const a = (await ok(sb.from("leave_applications").select("*").eq("id", id)))[0];
   if (!a) throw new Error("This application is not available to you.");
-  const [hist, bal] = await Promise.all([ok(sb.from("approval_history").select("*").eq("application_id", id).order("created_at")), ok(sb.rpc("leave_balance", { p_emp: a.employee_id, p_year: new Date(a.start_date).getFullYear() }))]);
-  const b = bal[0] || {}, act = canAct(a);
+  const yr = new Date(a.start_date).getFullYear(), isHR = me.role === "hr_admin";
+  const [hist, bal, days] = await Promise.all([ok(sb.from("approval_history").select("*").eq("application_id", id).order("created_at")), ok(sb.rpc("leave_balance_for", { p_emp: a.employee_id, p_type: a.leave_type, p_year: yr })), ok(sb.rpc("application_leave_days", { p_app: id }))]);
+  const b = (bal || [])[0] || {}, act = canAct(a), work = (days || []).filter(d => d.day_kind === "work"), cnt = k => work.filter(d => d.pay_type === k).length, hrPay = isHR && a.status === "pending_hr", avail = Math.max(Number(b.available || 0), 0);
+  const payTable = hrPay ? `<h4>Pay type for each day</h4><p class="sub">Available with pay: <b>${n2(avail)}</b> day(s).${a.adjust_request ? " The Departmental/Divisional Head asked to adjust the extra days from future leave." : ""}</p>
+    <div class="tw"><table style="min-width:0"><tr><th>Date</th><th>Pay type</th></tr>${work.map((d, i) => `<tr><td>${fd(d.leave_date)} <small>${new Date(d.leave_date + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short" })}</small></td><td><select data-d="${d.leave_date}"><option value="paid"${i < avail ? " selected" : ""}>With pay</option><option value="unpaid"${i >= avail && !a.adjust_request ? " selected" : ""}>Without pay</option>${a.adjust_request ? `<option value="advance"${i >= avail ? " selected" : ""}>Adjust from future leave</option>` : ""}</select></td></tr>`).join("")}</table></div>` : "";
   modal(`<h3>Leave application · ${esc(a.emp_name)} (${esc(a.emp_code)})</h3><p>${badge(a.status)}</p>
-  <div class="kv"><div><small>Designation</small>${esc(a.designation)}</div><div><small>Project</small>${esc(pname(a.project_code))}</div><div><small>Leave type</small>${a.leave_type === "sick" ? "Sick" : "Casual"} Leave</div>
+  ${a.exceeds_balance ? `<div class="hint" style="background:var(--ysoft)">⚠ This request is ${n2(a.shortfall_days)} day(s) more than the available balance.${a.adjust_request ? " The Departmental/Divisional Head asked to adjust the extra days from future leave." : ""}</div>` : ""}
+  <div class="kv"><div><small>Designation</small>${esc(a.designation)}</div><div><small>Project</small>${esc(pname(a.project_code))}</div><div><small>Leave type</small>${(LT[a.leave_type] || a.leave_type)} Leave</div>
   <div><small>Period</small>${fd(a.start_date)} to ${fd(a.end_date)}</div><div><small>Chargeable days</small><b>${n2(a.chargeable_days)}</b> (calendar ${a.total_calendar_days}, weekly off ${a.weekly_off_days}, holidays ${a.holiday_days})</div>
-  <div><small>Balance (${new Date(a.start_date).getFullYear()})</small>Entitled ${n2(b.entitlement)} · Approved ${n2(b.approved)} · Available ${n2(b.available)}</div>
+  <div><small>Balance ${yr} · ${esc(b.pool_name || "-")}</small>Entitled ${n2(b.entitlement)} + carry ${n2(b.carry_in)} · Used ${n2(b.used)} · Available ${n2(b.available)}</div>
+  ${work.some(d => d.pay_type) ? `<div class="full"><small>Pay</small>With pay ${cnt("paid")} · Without pay ${cnt("unpaid")} · Adjusted from future leave ${cnt("advance")}</div>` : ""}
   <div><small>Contact</small>${esc(a.contact)}</div><div><small>Leave address</small>${esc(a.leave_address)}</div><div class="full"><small>Reason</small>${esc(a.reason)}</div>
   <div class="full"><small>Reliever</small>${esc(a.reliver_name || "-")} ${esc(a.reliver_designation || "")} ${esc(a.reliver_id || "")}</div></div>
   <h4>Approval history</h4>${hist.length ? hist.map(h => `<div class="hs"><b>${esc(h.stage)}</b> · ${esc(h.action)} · ${esc(h.actor_name)} (${esc(h.actor_emp_id)}) · ${new Date(h.created_at).toLocaleString("en-GB")}<br>${esc(h.comments)}</div>`).join("") : "<p class='empty'>None yet</p>"}
-  ${act ? `<h4>Your decision</h4><label for="cm">Comment (required)</label><textarea id="cm"></textarea><div class="row"><button class="btn g" data-x="approve">Approve</button><button class="btn r" data-x="reject">Reject</button><button class="btn y" data-x="return">Return for correction</button></div>` : ""}
+  ${payTable}
+  ${act ? `<h4>Your decision</h4>${a.status === "pending_dept_head" && Number(a.shortfall_days) > 0 ? `<label style="display:flex;gap:8px;align-items:flex-start;font-weight:500"><input type="checkbox" id="adj"> Request HR to adjust the extra ${n2(a.shortfall_days)} day(s) from future leave</label>` : ""}<label for="cm" style="margin-top:8px">Comment (required)</label><textarea id="cm"></textarea><div class="row"><button class="btn g" data-x="approve">Approve</button><button class="btn r" data-x="reject">Reject</button><button class="btn y" data-x="return">Return for correction</button></div>` : ""}
+  ${isHR && a.status !== "cancelled" ? `<h4>HR actions</h4><label for="hx">Reason (required)</label><input id="hx"><div class="row"><button class="btn s y" data-hx="cancel">Cancel this leave</button><button class="btn s r" data-hx="delete">Delete permanently</button></div><p class="sub" style="margin-top:8px">Cancel keeps a "Cancelled" record for the employee and HR. Delete removes it completely (a copy stays in the audit log). Both give the days back, remove the application from the In-Charge and Head, and let the employee apply again for the same dates.</p>` : ""}
   <div class="row"><button class="btn s" id="cl">Close</button></div>`);
   $("#cl").onclick = closeM;
   $$("[data-x]", $("#modal")).forEach(b => b.onclick = guard(async () => {
     const c = $("#cm").value.trim(); if (!c) throw new Error("Comment is required.");
-    await ok(sb.rpc("act_on_leave", { p_app: id, p_action: b.dataset.x, p_comment: c })); closeM(); toast("Done."); route();
+    const body = { p_app: id, p_action: b.dataset.x, p_comment: c };
+    if (b.dataset.x === "approve") { body.p_adjust = !!($("#adj") && $("#adj").checked); if (hrPay) body.p_decisions = $$("select[data-d]", $("#modal")).map(s => ({ date: s.dataset.d, pay: s.value })) }
+    await ok(sb.rpc("act_on_leave", body)); closeM(); toast("Done."); route();
+  }));
+  $$("[data-hx]", $("#modal")).forEach(b => b.onclick = guard(async () => {
+    const r = $("#hx").value.trim(); if (!r) throw new Error("Please write the reason.");
+    if (!confirm(b.dataset.hx === "delete" ? "Delete this leave permanently?" : "Cancel this leave?")) return;
+    await ok(sb.rpc("hr_cancel_leave", { p_app: id, p_mode: b.dataset.hx, p_reason: r })); closeM(); toast(b.dataset.hx === "delete" ? "Leave deleted." : "Leave cancelled."); route();
   }));
 }
 H.view = d => openApp(d.id);
-const appRows = (L, emp) => L.map(a => `<tr><td>${fd(a.submitted_at)}</td>${emp ? `<td>${esc(a.emp_code)}</td><td>${esc(a.emp_name)}</td><td>${esc(a.designation)}</td><td>${esc(a.project_code)}</td>` : ""}<td>${a.leave_type === "sick" ? "Sick" : "Casual"}</td><td>${fd(a.start_date)} – ${fd(a.end_date)}</td><td>${n2(a.chargeable_days)}</td><td>${badge(a.status)}</td>
+const appRows = (L, emp) => L.map(a => `<tr><td>${fd(a.submitted_at)}</td>${emp ? `<td>${esc(a.emp_code)}</td><td>${esc(a.emp_name)}</td><td>${esc(a.designation)}</td><td>${esc(a.project_code)}</td>` : ""}<td>${(LT[a.leave_type] || a.leave_type)}</td><td>${fd(a.start_date)} – ${fd(a.end_date)}</td><td>${n2(a.chargeable_days)}</td><td>${badge(a.status)}</td>
   <td class="nw"><button class="btn s" data-a="view" data-id="${a.id}">View</button>${!emp && a.status === "returned" ? ` <button class="btn s g" data-a="edit" data-id="${a.id}">Edit</button>` : ""}${!emp && ["pending_accountant", "returned"].includes(a.status) ? ` <button class="btn s r" data-a="cancel" data-id="${a.id}">Cancel</button>` : ""}</td></tr>`).join("");
 
 /* ---------- Employee ---------- */
@@ -180,36 +195,49 @@ let EDIT = null;
 async function empView() {
   const fresh = (await ok(sb.from("profiles").select("*").eq("id", me.id)))[0]; if (fresh) me = { ...fresh, roles: me.roles };
   const yr = new Date().getFullYear();
-  const [apps, bal] = await Promise.all([ok(sb.from("leave_applications").select("*").eq("employee_id", me.id).order("submitted_at", { ascending: false })), ok(sb.rpc("leave_balance", { p_emp: me.id, p_year: yr }))]);
-  D.apps = apps; const b = bal[0] || {}, cnt = s => apps.filter(a => s.some(x => a.status.startsWith(x))).length;
+  const [apps, bal] = await Promise.all([ok(sb.from("leave_applications").select("*").eq("employee_id", me.id).order("submitted_at", { ascending: false })), ok(sb.rpc("leave_balances", { p_emp: me.id, p_year: yr }))]);
+  D.apps = apps; const cnt = s => apps.filter(a => s.some(x => a.status.startsWith(x))).length;
   const el = new Date(me.joining_date); el.setFullYear(el.getFullYear() + 1);
   D.pj = await ok(sb.from("projects").select("code,name").eq("code", me.project_code));
   const nmOf = async (t, id) => id ? ((await ok(sb.from(t).select("name").eq("id", id)))[0] || {}).name || "-" : "-";
   const [mOrg, mCat, mDep, mSec] = await Promise.all([nmOf("organizations", me.organization_id), nmOf("employee_categories", me.category_id), nmOf("departments", me.department_id), nmOf("sections", me.section_id)]);
   const wo = (me.weekly_off || []).length ? me.weekly_off.map(d => WD[d]).join(", ") : "None";
   const e = EDIT || {};
+  let TY = []; try { TY = (await ok(sb.rpc("my_leave_types"))) || [] } catch (x) { }
   let COL = []; try { COL = (await ok(sb.rpc("department_colleagues"))) || [] } catch (x) { }
   shell("Employee Dashboard", `<div class="card"><h3>My information</h3><div class="kv"><div><small>Employee ID</small>${esc(me.emp_id)}</div><div><small>Name</small>${esc(me.full_name)}</div><div><small>Designation</small>${esc(me.designation)}</div><div><small>Project</small>${esc(pname(me.project_code))}</div><div><small>Date of joining</small>${fd(me.joining_date)}</div><div><small>Contact</small>${esc(me.contact)}</div><div><small>Organization</small>${esc(mOrg)}</div><div><small>Category</small>${esc(mCat)}</div><div><small>Department</small>${esc(mDep)}</div><div><small>Section</small>${esc(mSec)}</div><div><small>Confirmation date</small>${fd(me.confirmation_date)}</div><div><small>Weekly off days</small>${esc(wo)}</div><div><small>Leave eligibility from</small>${fd(el)}</div></div></div>
-  <div class="cards">${card(n2(b.entitlement), `Entitlement ${yr}`)}${card(n2(b.approved), "Approved leave", "g")}${card(n2(b.available), "Available balance", "g")}${card(cnt(["pending"]), "Pending applications", "y")}${card(cnt(["rejected"]), "Rejected", "r")}</div>
+  <div class="cards">${bal.map(x => card(n2(x.available), x.pool_name + " · available", "g")).join("")}${card(cnt(["pending"]), "Pending applications", "y")}${card(cnt(["rejected"]), "Rejected", "r")}</div>
+  <div class="card"><h3>My leave balance ${yr}</h3>${bal.length ? tw(["Leave", "Entitlement", "Carry forward", "Used", "Pending", "Available"], bal.map(x => `<tr><td><b>${esc(x.pool_name)}</b></td><td>${n2(x.entitlement)}</td><td>${n2(x.carry_in)}</td><td>${n2(x.used)}</td><td>${n2(x.pending)}</td><td><b>${n2(x.available)}</b></td></tr>`).join("")) : `<p class="empty">No leave policy is active for your category yet. Please contact HR.</p>`}</div>
   <div class="card"><h3>${EDIT ? "Correct and resubmit leave" : "Apply for leave"}</h3><p class="sub">Your weekly off days and the holidays entered by HR are not counted.</p>
-  <div class="f"><div><label for="lt">Type of Leave</label><select id="lt"><option value="casual">Casual Leave</option><option value="sick">Sick Leave</option></select></div><div><label for="lc">Contact No during leave</label><input id="lc" type="tel" value="${esc(e.contact || me.contact)}"></div>
+  <div class="f"><div><label for="lt">Type of Leave</label><select id="lt">${TY.length ? TY.map(t => `<option value="${esc(t.code)}">${esc(t.name)}</option>`).join("") : `<option value="">No leave type available</option>`}</select></div><div><label for="lc">Contact No during leave</label><input id="lc" type="tel" value="${esc(e.contact || me.contact)}"></div>
   <div><label for="lf">From Date</label><input id="lf" type="date" value="${e.start_date || ""}"></div><div><label for="lu">Till Date</label><input id="lu" type="date" value="${e.end_date || ""}"></div>
-  <div class="full total"><div><small>Total chargeable days</small><strong id="ld">0 Days</strong></div><small id="lb"></small></div>
+  <div class="full total"><div><small>Total chargeable days</small><strong id="ld">0 Days</strong></div><small id="lb"></small></div><div class="full hint" id="lw" hidden></div>
   <div class="full"><label for="lr">Reason of Leave</label><textarea id="lr">${esc(e.reason || "")}</textarea></div><div class="full"><label for="la">Leave Address</label><input id="la" value="${esc(e.leave_address || "")}"></div>
   <div class="full" style="position:relative"><label for="rs">Reliever (type part of a name or ID)</label><input id="rs" autocomplete="off" placeholder="Search a colleague of your department" value="${esc(e.reliver_name || "")}"><div id="rl" class="rl" hidden></div></div>
   <div><label for="ri">Reliever ID</label><input id="ri" readonly value="${esc(e.reliver_id || "")}"></div><div><label for="rd">Reliever Designation</label><input id="rd" readonly value="${esc(e.reliver_designation || "")}"></div></div>
   <div class="actions"><button class="btn" id="sub">${EDIT ? "Resubmit" : "Submit your Leave"}</button></div></div>
   <div class="card"><h3>My applications</h3>${tw(["Submitted", "Type", "Period", "Days", "Status", ""], appRows(apps, false))}</div>`);
   if (EDIT) $("#lt").value = e.leave_type;
-  const calc = guard(async () => { const s = $("#lf").value, u = $("#lu").value; if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return } const r = (await ok(sb.rpc("leave_breakdown_emp", { p_emp: me.id, s, e: u })))[0]; $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.weekly_off} weekly off · ${r.holiday} holiday` });
-  $("#lf").onchange = $("#lu").onchange = calc; calc();
+  const calc = guard(async () => {
+    const s = $("#lf").value, u = $("#lu").value, t = $("#lt").value, w = $("#lw"); w.hidden = true; w.innerHTML = "";
+    if (!s || !u || u < s) { $("#ld").textContent = "0 Days"; $("#lb").textContent = u && u < s ? "End date is before start date" : ""; return }
+    const r = (await ok(sb.rpc("leave_breakdown_emp", { p_emp: me.id, s, e: u })))[0];
+    $("#ld").textContent = r.chargeable + (r.chargeable === 1 ? " Day" : " Days"); $("#lb").textContent = `${r.total} calendar days · ${r.weekly_off} weekly off · ${r.holiday} holiday`;
+    if (!t) return;
+    const bl = (await ok(sb.rpc("leave_balance_for", { p_emp: me.id, p_type: t, p_year: +s.slice(0, 4) })))[0];
+    if (bl && r.chargeable > Number(bl.available)) {
+      const x = r.chargeable - Math.max(Number(bl.available), 0); w.hidden = false;
+      w.innerHTML = `Your available balance is <b>${n2(Math.max(Number(bl.available), 0))}</b> day(s) but you are asking for <b>${r.chargeable}</b>. <label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;margin-top:8px"><input type="checkbox" id="ac"> I understand that the extra ${n2(x)} day(s) will be decided by HR (without pay, or adjusted from my future leave if my Head requests it).</label>`;
+    }
+  });
+  $("#lf").onchange = $("#lu").onchange = $("#lt").onchange = calc; calc();
   const showRl = () => { const q = $("#rs").value.trim().toLowerCase(), L = COL.filter(c => !q || (c.full_name + " " + c.emp_id).toLowerCase().includes(q)).slice(0, 8);
     $("#rl").innerHTML = L.length ? L.map(c => `<div class="ri" data-id="${esc(c.emp_id)}">${esc(c.full_name)} <small>${esc(c.emp_id)} · ${esc(c.designation)}</small></div>`).join("") : `<div class="ri">${COL.length ? "No match" : "No colleague found in your department"}</div>`; $("#rl").hidden = false };
   $("#rs").oninput = () => { $("#ri").value = ""; $("#rd").value = ""; showRl() }; $("#rs").onfocus = showRl;
   $("#rl").onclick = ev => { const r = ev.target.closest("[data-id]"); if (!r) return; const c = COL.find(x => x.emp_id === r.dataset.id); $("#rs").value = c.full_name; $("#ri").value = c.emp_id; $("#rd").value = c.designation; $("#rl").hidden = true };
   $("#sub").onclick = guard(async () => {
     if ($("#rs").value.trim() && !$("#ri").value) throw new Error("Choose the reliever from the list.");
-    await ok(sb.rpc("submit_leave", { p_type: $("#lt").value, p_start: $("#lf").value, p_end: $("#lu").value, p_reason: $("#lr").value, p_address: $("#la").value, p_contact: $("#lc").value, p_rel_name: null, p_rel_des: null, p_rel_id: $("#ri").value, p_resubmit: EDIT ? EDIT.id : null }));
+    await ok(sb.rpc("submit_leave", { p_type: $("#lt").value, p_start: $("#lf").value, p_end: $("#lu").value, p_reason: $("#lr").value, p_address: $("#la").value, p_contact: $("#lc").value, p_rel_name: null, p_rel_des: null, p_rel_id: $("#ri").value, p_resubmit: EDIT ? EDIT.id : null, p_accept_shortfall: !!($("#ac") && $("#ac").checked) }));
     EDIT = null; toast("Leave application submitted."); empView();
   });
 }
@@ -229,11 +257,11 @@ H.at = d => { AT = d.v; apprView() };
 
 /* ---------- HR Admin ---------- */
 const loadD = async () => {
-  const T = ["profiles", "projects", "project_assignments", "designations", "holidays", "organizations", "employee_categories", "departments", "sections", "employee_roles", "unit_assignments"];
+  const T = ["profiles", "projects", "project_assignments", "designations", "holidays", "organizations", "employee_categories", "departments", "sections", "employee_roles", "unit_assignments", "leave_policies", "policy_pools", "policy_types", "leave_types"];
   const R = await Promise.all(T.map(t => sb.from(t).select("*")).concat([sb.from("leave_applications").select("*").order("submitted_at", { ascending: false })]));
   R.forEach(r => { if (r.error) throw r.error });
   const byId = (a, b) => a.id - b.id;
-  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort(byId), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), og: R[5].data.sort(byId), ct: R[6].data.sort(byId), dp: R[7].data.sort(byId), sc: R[8].data.sort(byId), er: R[9].data, ua: R[10].data, ap: R[11].data };
+  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort(byId), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), og: R[5].data.sort(byId), ct: R[6].data.sort(byId), dp: R[7].data.sort(byId), sc: R[8].data.sort(byId), er: R[9].data, ua: R[10].data, lp: R[11].data.sort(byId), pp: R[12].data.sort(byId), ptp: R[13].data, lt: R[14].data, ap: R[15].data };
 };
 const has = (p, r) => p.role === "hr_admin" ? r === "hr_admin" : D.er.some(x => x.profile_id === p.id && x.role === r);
 const onm = (list, id) => (list.find(x => x.id === id) || {}).name || "-";
@@ -243,7 +271,7 @@ const srch = ph => `<input class="sq" placeholder="${ph}" style="margin-bottom:1
 const hideRows = () => $$(".sq").forEach(i => i.oninput = () => { const q = i.value.toLowerCase(); $$("tr[data-s]").forEach(r => r.hidden = !r.dataset.s.includes(q)) });
 async function hrView(tab) {
   if (tab) HT = tab; await loadD();
-  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["org", "Organization"], ["dap", "Dept approvers"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
+  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["org", "Organization"], ["pol", "Leave policies"], ["dap", "Dept approvers"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
   shell("HR Admin Dashboard", `<div class="tabs">${T.map(t => `<button class="tab" data-a="ht" data-v="${t[0]}" aria-selected="${HT === t[0]}">${t[1]}</button>`).join("")}</div><div class="card" id="pane"></div>`);
   $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind();
 }
@@ -265,19 +293,29 @@ const TABS = {
   emp() {
     return srch("Search by ID, name, designation, organization, category or project") + tw(["ID", "Name", "Designation", "Organization / Category", "Project", "Permissions", "Weekly off", "Status", ""], D.pf.filter(p => p.role !== "hr_admin").map(u => `<tr data-s="${esc([u.emp_id, u.full_name, u.designation, onm(D.og, u.organization_id), onm(D.ct, u.category_id), u.project_code].join(" ").toLowerCase())}"><td>${esc(u.emp_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.designation)}</td><td>${esc(onm(D.og, u.organization_id))}<br><small>${esc(onm(D.ct, u.category_id))}</small></td><td>${esc(u.project_code || "-")}</td>
     <td>${esc(D.er.filter(x => x.profile_id === u.id).map(x => ROLE[x.role]).join(", "))}</td><td>${esc((u.weekly_off || []).map(d => WD[d]).join(", ") || "-")}</td><td><span class="b ${u.status === "active" ? "g" : u.status === "pending" ? "y" : "x"}">${u.status}</span></td>
-    <td class="nw">${act("eed", u.id)}Edit</button> ${u.status === "active" || u.status === "inactive" ? act("etg", u.id, "id", "y") + (u.status === "active" ? "Deactivate" : "Activate") + "</button> " : ""}${act("epn", u.id)}Reset PIN</button> ${act("edl", u.id, "id", "r")}Delete</button></td></tr>`).join(""));
+    <td class="nw">${act("eed", u.id)}Edit</button> ${act("eadj", u.id)}Adjust leave</button> ${u.status === "active" || u.status === "inactive" ? act("etg", u.id, "id", "y") + (u.status === "active" ? "Deactivate" : "Activate") + "</button> " : ""}${act("epn", u.id)}Reset PIN</button> ${act("edl", u.id, "id", "r")}Delete</button></td></tr>`).join(""));
   },
   org() {
-    const bt = (k, x) => `<button class="btn s" data-a="oren" data-k="${k}" data-id="${x.id}">Rename</button> <button class="btn s ${x.is_active ? "y" : "g"}" data-a="otg" data-k="${k}" data-id="${x.id}">${x.is_active ? "Deactivate" : "Activate"}</button>`;
+    const bt = (k, x) => `<button class="btn s" data-a="oren" data-k="${k}" data-id="${x.id}">Rename</button> <button class="btn s ${x.is_active ? "y" : "g"}" data-a="otg" data-k="${k}" data-id="${x.id}">${x.is_active ? "Deactivate" : "Activate"}</button>${k === "dp" || k === "sc" ? ` <button class="btn s r" data-a="odel" data-k="${k}" data-id="${x.id}">Delete</button>` : ""}`;
     const st = x => `<span class="b ${x.is_active ? "g" : "x"}">${x.is_active ? "Active" : "Inactive"}</span>`;
     const ogo = D.og.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join(""), dpo = D.dp.map(d => `<option value="${d.id}">${esc(onm(D.og, d.organization_id))} · ${esc(d.name)}</option>`).join("");
     const add = (k, inner) => `<div class="f" style="grid-template-columns:2fr 2fr auto;align-items:end;margin-bottom:14px">${inner}<button class="btn s" data-a="oadd" data-k="${k}">Add</button></div>`;
     return `<p class="sub" style="text-align:left">Set up organizations, categories, departments and sections here. Deactivated items disappear from the registration form but old records stay.</p>
     <h3>Organizations</h3>${add("og", `<div><label for="n_og">New organization</label><input id="n_og"></div><div></div>`)}${tw(["Name", "Status", ""], D.og.map(o => `<tr><td>${esc(o.name)}</td><td>${st(o)}</td><td class="nw">${bt("og", o)}</td></tr>`).join(""))}
     <h3 style="margin-top:24px">Employee categories</h3>${add("ct", `<div><label for="p_ct">Organization</label><select id="p_ct">${ogo}</select></div><div><label for="n_ct">New category</label><input id="n_ct"></div>`)}
-    <div class="f" style="grid-template-columns:2fr 2fr;margin:-4px 0 12px;align-items:center"><label style="display:flex;gap:8px;align-items:center;font-weight:500;margin:0"><input type="checkbox" id="r_ct"> Project is required</label><select id="w_ct"><option value="department">Approval route: Department (In-Charge, Head, HR)</option><option value="project">Approval route: Project (Accountant, Engineer, Area Incharge, HR)</option></select></div>${tw(["Organization", "Category", "Project required", "Approval route", "Status", ""], D.ct.map(c => `<tr><td>${esc(onm(D.og, c.organization_id))}</td><td>${esc(c.name)}</td><td>${c.requires_project ? "Yes" : "No"}</td><td><select data-c="cwf" data-id="${c.id}"><option value="department"${c.workflow === "department" ? " selected" : ""}>Department route</option><option value="project"${c.workflow === "project" ? " selected" : ""}>Project route</option></select></td><td>${st(c)}</td><td class="nw">${bt("ct", c)}</td></tr>`).join(""))}
+    <div class="f" style="grid-template-columns:2fr 2fr;margin:-4px 0 12px;align-items:center"><label style="display:flex;gap:8px;align-items:center;font-weight:500;margin:0"><input type="checkbox" id="r_ct"> Project is required</label><select id="w_ct"><option value="department">Approval route: Department (In-Charge, Head, HR)</option><option value="project">Approval route: Project (Accountant, Engineer, Area Incharge, HR)</option></select></div>${tw(["Organization", "Category", "Project required", "Approval route", "Leave policy", "Status", ""], D.ct.map(c => `<tr><td>${esc(onm(D.og, c.organization_id))}</td><td>${esc(c.name)}</td><td>${c.requires_project ? "Yes" : "No"}</td><td><select data-c="cwf" data-id="${c.id}"><option value="department"${c.workflow === "department" ? " selected" : ""}>Department route</option><option value="project"${c.workflow === "project" ? " selected" : ""}>Project route</option></select></td><td><select data-c="cpol" data-id="${c.id}"><option value="">- none -</option>${D.lp.map(p => `<option value="${p.id}"${c.policy_id === p.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></td><td>${st(c)}</td><td class="nw">${bt("ct", c)}</td></tr>`).join(""))}
     <h3 style="margin-top:24px">Departments</h3>${add("dp", `<div><label for="p_dp">Organization</label><select id="p_dp">${ogo}</select></div><div><label for="n_dp">New department</label><input id="n_dp"></div>`)}${tw(["Organization", "Department", "Status", ""], D.dp.map(d => `<tr><td>${esc(onm(D.og, d.organization_id))}</td><td>${esc(d.name)}</td><td>${st(d)}</td><td class="nw">${bt("dp", d)}</td></tr>`).join(""))}
     <h3 style="margin-top:24px">Sections</h3>${add("sc", `<div><label for="p_sc">Department</label><select id="p_sc">${dpo}</select></div><div><label for="n_sc">New section</label><input id="n_sc"></div>`)}${tw(["Department", "Section", "Status", ""], D.sc.map(x => { const d = D.dp.find(y => y.id === x.department_id) || {}; return `<tr><td>${esc(onm(D.og, d.organization_id))} · ${esc(d.name)}</td><td>${esc(x.name)}</td><td>${st(x)}</td><td class="nw">${bt("sc", x)}</td></tr>` }).join(""))}`;
+  },
+  pol() {
+    const acc = { full_year: "Full amount each year", monthly: "By month (first year)", daily: "Daily pro-rata (first year)" }, types = D.lt.filter(t => t.is_active);
+    return `<p class="sub" style="text-align:left">A policy decides how many days an employee gets, when leave starts, carry-forward and the longest leave in one application. Give a policy to a category (Organization tab) or to one employee (Edit). A policy stays unused until it is <b>Active</b>.</p>
+    <div class="f" style="grid-template-columns:3fr auto;align-items:end;margin-bottom:16px"><div><label for="np_n">New policy name</label><input id="np_n"></div><button class="btn s" data-a="padd2">Add policy</button></div>`
+      + D.lp.map(p => { const pools = D.pp.filter(x => x.policy_id === p.id);
+        return `<div class="card" style="box-shadow:none;border:1.5px solid var(--line);margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px"><div><b>${esc(p.name)}</b> <span class="b ${p.is_active ? "g" : "y"}">${p.is_active ? "Active" : "Inactive"}</span><br><small style="color:var(--mute)">${esc(p.notes || "")}</small></div><button class="btn s ${p.is_active ? "y" : "g"}" data-a="ptog" data-id="${p.id}">${p.is_active ? "Deactivate" : "Activate"}</button></div>
+        ${tw(["Pool", "Days / year", "Starts after", "Counted", "Based on", "Carry forward", "Max consecutive", "Balance counted from", ""], pools.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${n2(x.annual_days)}</td><td>${x.wait_months} months${x.start_offset_days ? " + " + x.start_offset_days + " day" : ""}</td><td>${acc[x.accrual_method]}</td><td>${x.basis === "confirmation" ? "Confirmation date" : "Joining date"}</td><td>${x.carry_forward ? "Yes" + (x.carry_cap ? " (max " + n2(x.carry_cap) + ")" : "") : "No"}</td><td>${x.max_consecutive_days ? x.max_consecutive_days + " days" : "No limit"}</td><td>${x.ledger_start_year}</td><td><button class="btn s" data-a="pped" data-id="${x.id}">Edit</button></td></tr>`).join(""))}
+        <div class="f" style="grid-template-columns:2fr 1fr auto;align-items:end;margin:12px 0"><div><label>Add a pool to this policy</label><input id="pn_${p.id}" placeholder="e.g. Annual Leave"></div><div><label>Days / year</label><input id="pd_${p.id}" type="number" step="0.5"></div><button class="btn s" data-a="pool_add" data-id="${p.id}">Add pool</button></div>
+        <label>Which pool each leave type uses</label><div class="f">${types.map(t => { const cur = D.ptp.find(x => x.policy_id === p.id && x.leave_type === t.code); return `<div><small>${esc(t.name)}</small><select data-c="ptmap" data-p="${p.id}" data-t="${t.code}"><option value="">Not allowed</option>${pools.map(x => `<option value="${x.id}"${cur && cur.pool_id === x.id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>` }).join("")}</div></div>` }).join("");
   },
   dap() {
     const op = (r, sel) => `<option value="">Not assigned</option>` + D.pf.filter(p => p.status === "active" && has(p, r)).map(p => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.full_name)} (${esc(p.emp_id)})</option>`).join("");
@@ -336,16 +374,17 @@ H.xl = async () => {
   const list = filtered(); if (!list.length) throw new Error("No records to export.");
   const ids = list.map(a => a.id), hist = [];
   for (let i = 0; i < ids.length; i += 80) hist.push(...await ok(sb.from("approval_history").select("*").in("application_id", ids.slice(i, i + 80))));
-  const keys = [...new Set(list.map(a => a.employee_id + "|" + a.start_date.slice(0, 4)))], bal = {};
-  await Promise.all(keys.map(async k => { const [e, y] = k.split("|"); bal[k] = (await ok(sb.rpc("leave_balance", { p_emp: e, p_year: +y })))[0] || {} }));
+  const keys = [...new Set(list.map(a => [a.employee_id, a.start_date.slice(0, 4), a.leave_type].join("|")))], bal = {}, tx = [];
+  for (let i = 0; i < ids.length; i += 80) tx.push(...await ok(sb.from("leave_transactions").select("application_id,kind,days").in("application_id", ids.slice(i, i + 80))));
+  await Promise.all(keys.map(async k => { const [e, y, t] = k.split("|"); bal[k] = (await ok(sb.rpc("leave_balance_for", { p_emp: e, p_type: t, p_year: +y })))[0] || {} }));
   const cm = (a, st) => { const h = hist.filter(x => x.application_id === a.id && x.stage === st).sort((p, q) => p.created_at.localeCompare(q.created_at)).pop(); return h ? `${h.actor_name} (${h.action}): ${h.comments}` : "" };
   const dt = d => d ? new Date(d.length === 10 ? d + "T00:00:00" : d) : null;
-  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Holidays (from Holiday tab)", 14], ["Total Chargeable Leave Days", 14], ["Accumulated Leave Entitlement", 15], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Area Incharge Name and Comments", 40], ["In-Charge Name and Comments", 40], ["Departmental / Divisional Head Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
+  const C = [["Serial No", 8], ["Employee ID", 13], ["Employee Name", 24], ["Designation", 24], ["Project Name", 22], ["Date of Joining", 15], ["Leave Type", 13], ["Leave Start Date", 15], ["Leave End Date", 15], ["Total Calendar Days", 12], ["Excluded Weekly Holidays", 13], ["Excluded Holidays (from Holiday tab)", 14], ["Total Chargeable Leave Days", 14], ["Days With Pay", 12], ["Days Without Pay", 12], ["Days Adjusted From Future Leave", 14], ["Accumulated Leave Entitlement (incl. carry forward)", 16], ["Approved Leave Days", 12], ["Available Leave Balance", 13], ["Submitted Date", 15], ["Application Status", 22], ["Accountant Name and Comments", 40], ["Project Engineer Name and Comments", 40], ["Area Incharge Name and Comments", 40], ["In-Charge Name and Comments", 40], ["Departmental / Divisional Head Name and Comments", 40], ["HR Admin Comments", 40], ["Final Approval Date", 15]];
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Leave Records"); ws.columns = C.map(c => ({ header: c[0], width: c[1] }));
-  list.forEach((a, i) => { const b = bal[a.employee_id + "|" + a.start_date.slice(0, 4)] || {}, p = D.pj.find(x => x.code === a.project_code);
-    ws.addRow([i + 1, a.emp_code, a.emp_name, a.designation, p ? p.name : a.project_code, dt(a.joining_date), a.leave_type === "sick" ? "Sick" : "Casual", dt(a.start_date), dt(a.end_date), a.total_calendar_days, a.weekly_off_days, a.holiday_days, Number(a.chargeable_days), Number(b.entitlement || 0), Number(b.approved || 0), Number(b.available || 0), dt(a.submitted_at), ST[a.status][0], cm(a, "Accountant"), cm(a, "Project Engineer"), cm(a, "Area Incharge"), cm(a, "In-Charge"), cm(a, "Departmental/Divisional Head"), cm(a, "HR Admin"), dt(a.final_date)]) });
+  list.forEach((a, i) => { const b = bal[[a.employee_id, a.start_date.slice(0, 4), a.leave_type].join("|")] || {}, pay = k => tx.filter(x => x.application_id === a.id && x.kind === k).reduce((t, x) => t + Number(x.days), 0), p = D.pj.find(x => x.code === a.project_code);
+    ws.addRow([i + 1, a.emp_code, a.emp_name, a.designation, p ? p.name : a.project_code, dt(a.joining_date), (LT[a.leave_type] || a.leave_type), dt(a.start_date), dt(a.end_date), a.total_calendar_days, a.weekly_off_days, a.holiday_days, Number(a.chargeable_days), pay("paid"), pay("unpaid"), pay("advance"), Number(b.entitlement || 0) + Number(b.carry_in || 0), Number(b.used || 0), Number(b.available || 0), dt(a.submitted_at), ST[a.status][0], cm(a, "Accountant"), cm(a, "Project Engineer"), cm(a, "Area Incharge"), cm(a, "In-Charge"), cm(a, "Departmental/Divisional Head"), cm(a, "HR Admin"), dt(a.final_date)]) });
   const hr = ws.getRow(1); hr.height = 36; hr.eachCell(c => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF307DEF" } }; c.alignment = { vertical: "middle", horizontal: "center", wrapText: true } });
-  [6, 8, 9, 17].forEach(n => ws.getColumn(n).numFmt = "dd-mmm-yyyy"); ws.getColumn(25).numFmt = "dd-mmm-yyyy"; [13, 14, 15, 16].forEach(n => ws.getColumn(n).numFmt = "0.00");
+  [6, 8, 9, 20].forEach(n => ws.getColumn(n).numFmt = "dd-mmm-yyyy"); ws.getColumn(28).numFmt = "dd-mmm-yyyy"; [13, 14, 15, 16, 17, 18, 19].forEach(n => ws.getColumn(n).numFmt = "0.00");
   ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: C.length } };
   const buf = await wb.xlsx.writeBuffer(), a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   a.download = "Leave_Records_" + new Date().toISOString().slice(0, 10) + ".xlsx"; a.click(); toast("Excel file created.");
@@ -380,6 +419,7 @@ H.eed = d => {
   <div><label for="ej">Date of joining</label><input id="ej" type="date" value="${u.joining_date || ""}"></div><div><label for="ef">Confirmation date</label><input id="ef" type="date" value="${u.confirmation_date || ""}"></div>
   <div><label for="ec">Contact</label><input id="ec" value="${esc(u.contact)}"></div><div><label for="em">Email</label><input id="em" value="${esc(u.email || "")}"></div>
   <div class="full"><label for="ea">Address</label><input id="ea" value="${esc(u.address || "")}"></div>
+  <div class="full"><label for="epl">Leave policy for this employee</label><select id="epl"><option value="">Use the category's policy</option>${D.lp.map(p => `<option value="${p.id}"${u.policy_id === p.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
   <div class="full"><label>Weekly off days</label>${wdBoxes(u.weekly_off || [])}</div>
   <div class="full"><label>Permissions</label>${permBoxes(mine)}</div></div>
   <div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
@@ -392,7 +432,7 @@ H.eed = d => {
     const pv = $("#ep").value.trim(), pj = pv ? pcode(pv, D.pj) : null; if (pv && !pj) throw new Error("Choose a valid project.");
     const n = x => $(x).value ? +$(x).value : null, roles = $$("[data-r]", $("#modal")).filter(c => c.checked).map(c => c.dataset.r);
     if (!roles.length) throw new Error("Select at least one permission.");
-    await ok(sb.from("profiles").update({ full_name: $("#en").value.trim(), designation: $("#ed").value, project_code: pj, contact: $("#ec").value.trim(), email: $("#em").value.trim() || null, address: $("#ea").value.trim() || null, organization_id: n("#eo"), category_id: n("#ek"), department_id: n("#eg"), section_id: n("#es"), joining_date: $("#ej").value || u.joining_date, confirmation_date: $("#ef").value || null, weekly_off: $$("[data-w]", $("#modal")).filter(c => c.checked).map(c => +c.dataset.w) }).eq("id", u.id));
+    await ok(sb.from("profiles").update({ full_name: $("#en").value.trim(), designation: $("#ed").value, project_code: pj, contact: $("#ec").value.trim(), email: $("#em").value.trim() || null, address: $("#ea").value.trim() || null, organization_id: n("#eo"), category_id: n("#ek"), department_id: n("#eg"), section_id: n("#es"), policy_id: n("#epl"), joining_date: $("#ej").value || u.joining_date, confirmation_date: $("#ef").value || null, weekly_off: $$("[data-w]", $("#modal")).filter(c => c.checked).map(c => +c.dataset.w) }).eq("id", u.id));
     await ok(sb.rpc("hr_set_roles", { p_user: u.id, p_roles: roles }));
     closeM(); toast("Saved."); hrView();
   });
@@ -425,6 +465,47 @@ H.ptg = async d => { const p = D.pj.find(x => x.code === d.c); await ok(sb.from(
 H.pdl = async d => { await ok(sb.from("projects").delete().eq("code", d.c)); toast("Deleted."); hrView() };
 CH.cwf = async (d, el) => { await ok(sb.from("employee_categories").update({ workflow: el.value }).eq("id", +d.id)); toast("Approval route saved."); hrView() };
 CH.uasg = async (d, el) => { await ok(sb.rpc("hr_assign_unit", { p_kind: d.k, p_id: +d.id, p_slot: d.s, p_user: el.value || null })); toast("Saved."); hrView() };
+CH.cpol = async (d, el) => { await ok(sb.from("employee_categories").update({ policy_id: el.value ? +el.value : null }).eq("id", +d.id)); toast("Leave policy saved."); hrView() };
+CH.ptmap = async (d, el) => {
+  if (el.value) await ok(sb.from("policy_types").upsert({ policy_id: +d.p, leave_type: d.t, pool_id: +el.value }, { onConflict: "policy_id,leave_type" }));
+  else await ok(sb.from("policy_types").delete().eq("policy_id", +d.p).eq("leave_type", d.t));
+  toast("Saved."); hrView();
+};
+H.odel = d => {
+  const x = D[d.k].find(r => r.id === +d.id);
+  modal(`<h3>Delete ${esc(x.name)}?</h3><p>This cannot be undone. It only works when no employee belongs to it${d.k === "dp" ? " and it has no sections" : ""}. Otherwise use Deactivate.</p><div class="row"><button class="btn r" id="sv">Yes, delete</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => { await ok(sb.rpc("hr_delete_unit", { p_kind: d.k === "dp" ? "department" : "section", p_id: x.id })); closeM(); toast("Deleted."); hrView() });
+};
+H.padd2 = async () => { const v = $("#np_n").value.trim(); if (!v) throw new Error("Name is required."); await ok(sb.from("leave_policies").insert({ name: v, is_active: false })); toast("Policy added (inactive until you activate it)."); hrView() };
+H.ptog = async d => { const p = D.lp.find(x => x.id === +d.id); await ok(sb.from("leave_policies").update({ is_active: !p.is_active }).eq("id", p.id)); hrView() };
+H.pool_add = async d => { const n = $("#pn_" + d.id).value.trim(), v = $("#pd_" + d.id).value; if (!n || v === "") throw new Error("Pool name and days per year are required."); await ok(sb.from("policy_pools").insert({ policy_id: +d.id, name: n, annual_days: +v })); toast("Pool added. Edit it to set the other rules."); hrView() };
+H.pped = d => {
+  const x = D.pp.find(r => r.id === +d.id), so = (v, l) => `<option value="${v}"${x[l[0]] === v ? " selected" : ""}>${l[1]}</option>`;
+  modal(`<h3>Edit pool: ${esc(x.name)}</h3><div class="f"><div class="full"><label for="qn">Pool name</label><input id="qn" value="${esc(x.name)}"></div>
+  <div><label for="qd">Days per year</label><input id="qd" type="number" step="0.5" value="${x.annual_days}"></div><div><label for="qb">Based on</label><select id="qb"><option value="joining"${x.basis === "joining" ? " selected" : ""}>Joining date</option><option value="confirmation"${x.basis === "confirmation" ? " selected" : ""}>Confirmation date</option></select></div>
+  <div><label for="qw">Leave starts after (months)</label><input id="qw" type="number" value="${x.wait_months}"></div><div><label for="qo">Plus extra days</label><input id="qo" type="number" value="${x.start_offset_days}"></div>
+  <div class="full"><label for="qa">How the first year is counted</label><select id="qa"><option value="full_year"${x.accrual_method === "full_year" ? " selected" : ""}>Full amount (no proration)</option><option value="monthly"${x.accrual_method === "monthly" ? " selected" : ""}>By month: days x months left / 12 (the start month counts)</option><option value="daily"${x.accrual_method === "daily" ? " selected" : ""}>Daily: days / 365 or 366 x days left</option></select></div>
+  <div><label for="qc">Carry forward unused days</label><select id="qc"><option value="no"${x.carry_forward ? "" : " selected"}>No - unused days expire on 31 December</option><option value="yes"${x.carry_forward ? " selected" : ""}>Yes - unused days move to next year</option></select></div><div><label for="qp">Carry-forward limit (empty = none)</label><input id="qp" type="number" step="0.5" value="${x.carry_cap ?? ""}"></div>
+  <div><label for="qm">Longest leave in one application, calendar days (empty = no limit)</label><input id="qm" type="number" value="${x.max_consecutive_days ?? ""}"></div><div><label for="qy">Balance counted from year</label><input id="qy" type="number" value="${x.ledger_start_year}"></div></div>
+  <p class="hint">Changes apply to everyone who uses this policy, for all balances calculated from now on. Past approved leave is not changed.</p>
+  <div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => {
+    const n = $("#qn").value.trim(); if (!n || $("#qd").value === "") throw new Error("Name and days per year are required.");
+    await ok(sb.from("policy_pools").update({ name: n, annual_days: +$("#qd").value, basis: $("#qb").value, wait_months: +$("#qw").value || 0, start_offset_days: +$("#qo").value || 0, accrual_method: $("#qa").value, carry_forward: $("#qc").value === "yes", carry_cap: $("#qp").value === "" ? null : +$("#qp").value, max_consecutive_days: $("#qm").value === "" ? null : +$("#qm").value, ledger_start_year: +$("#qy").value || new Date().getFullYear() }).eq("id", x.id));
+    closeM(); toast("Saved."); hrView();
+  });
+};
+H.eadj = d => {
+  const u = D.pf.find(p => p.id === d.id), pol = u.policy_id || (D.ct.find(c => c.id === u.category_id) || {}).policy_id, pools = D.pp.filter(x => x.policy_id === pol);
+  if (!pools.length) throw new Error("This employee has no leave policy yet. Give a policy to the category or to the employee first.");
+  modal(`<h3>Adjust leave: ${esc(u.full_name)}</h3><p class="sub">Use this for an opening balance (for example unused leave brought from last year) or a correction. Every change is saved with your reason.</p>
+  <div class="f"><div class="full"><label for="jp">Leave pool</label><select id="jp">${pools.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></div><div><label for="jy">Year</label><input id="jy" type="number" value="${new Date().getFullYear()}"></div><div><label for="jd">Days (minus to reduce)</label><input id="jd" type="number" step="0.5"></div><div class="full"><label for="jr">Reason (required)</label><input id="jr"></div></div>
+  <div class="row"><button class="btn" id="sv">Save</button><button class="btn s" id="cl">Cancel</button></div>`);
+  $("#cl").onclick = closeM;
+  $("#sv").onclick = guard(async () => { await ok(sb.rpc("hr_adjust_leave", { p_emp: u.id, p_pool: +$("#jp").value, p_year: +$("#jy").value, p_days: +$("#jd").value, p_reason: $("#jr").value })); closeM(); toast("Balance adjusted."); hrView() });
+};
 CH.asg = async (d, el) => { await ok(sb.rpc("hr_assign", { p_project: d.p, p_slot: d.k, p_user: el.value || null })); toast("Assignment saved."); hrView() };
 H.trf = async () => { const c = pcode($("#tc").value, D.pj); if (!c) throw new Error("Choose a project from the list."); const [tu, ts] = $("#tp").value.split("|"); await ok(sb.rpc("hr_transfer", { p_user: tu, p_project: c, p_slot: ts })); toast("Transfer done."); hrView() };
 H.dadd = async () => { const v = $("#nd").value.trim(); if (!v) return; await ok(sb.from("designations").insert({ name: v, organization_id: $("#dorg").value ? +$("#dorg").value : null })); hrView() };
