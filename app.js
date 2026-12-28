@@ -17,6 +17,7 @@ const ckb = (a, v, label, on) => `<label style="display:flex;gap:6px;align-items
 const permBoxes = sel => PERM.map(([g, rs]) => `<div style="margin-top:6px"><small style="color:var(--mute)">${g}</small><div class="chk">${rs.map(r => ckb("r", r, ROLE[r], sel.includes(r))).join("")}</div></div>`).join("");
 const wdBoxes = sel => `<div class="chk">${WD.map((n, i) => ckb("w", i, n, sel.includes(i))).join("")}</div>`;
 document.addEventListener("click", e => { if (!e.target.closest("#rs,#rl")) { const l = $("#rl"); if (l) l.hidden = true } });
+document.addEventListener("click", e => { if (!e.target.closest("#te,#tl")) { const l = $("#tl"); if (l) l.hidden = true } });
 let me = null, D = {}, HT = "ov", H = {}, CH = {};
 const ok = async p => { const r = await p; if (r.error) throw r.error; return r.data };
 function toast(m, bad) { const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 4500) }
@@ -273,7 +274,7 @@ async function hrView(tab) {
   if (tab) HT = tab; await loadD();
   const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["org", "Organization"], ["pol", "Leave policies"], ["dap", "Dept approvers"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
   shell("HR Admin Dashboard", `<div class="tabs">${T.map(t => `<button class="tab" data-a="ht" data-v="${t[0]}" aria-selected="${HT === t[0]}">${t[1]}</button>`).join("")}</div><div class="card" id="pane"></div>`);
-  $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind();
+  $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind(); if (HT === "trf") trfBind();
 }
 H.ht = d => hrView(d.v);
 const act = (a, t, i = "id", x = "") => `<button class="btn s ${x}" data-a="${a}" data-${i}="${t}">`;
@@ -338,10 +339,22 @@ const TABS = {
   },
   async trf() {
     const L = await ok(sb.from("audit_logs").select("*").eq("action", "transfer").order("created_at", { ascending: false }).limit(20));
+    const E = await ok(sb.from("employee_transfers").select("*").order("created_at", { ascending: false }).limit(30));
     const ppl = []; D.pf.filter(p => p.status === "active").forEach(u => ["accountant", "engineer"].forEach(s => { if (has(u, s)) ppl.push([u, s]) }));
-    return `<p class="sub" style="text-align:left">Move an Accountant or Project Engineer to another project. Old applications keep their original approvers.</p>${pdl(D.pj)}
+    const today = new Date().toISOString().slice(0, 10);
+    return `<h3>Transfer an employee</h3><p class="sub" style="text-align:left">Move any employee between projects, head-office departments and sections, in any direction (project to head office, head office to project, department to department, section to section). After you pick the employee, the form shows the present place: change only what moves. Leave applications already submitted keep their original approvers.</p>${pdl(D.pj)}
+    <div class="f"><div class="full" style="position:relative"><label for="te">Employee (type part of a name or ID)</label><input id="te" autocomplete="off" placeholder="Search an employee"><div id="tl" class="rl" hidden></div><input type="hidden" id="tid"></div>
+    <div class="full hint" id="tcur" hidden></div>
+    <div><label for="tpj">Project (empty = head office, no project)</label><input id="tpj" list="pl" placeholder="e.g. ANTM"></div><div><label for="tdp">Department</label><select id="tdp"></select></div>
+    <div><label for="tsc">Section</label><select id="tsc"></select></div><div><label for="tct">Category</label><select id="tct"></select></div>
+    <div><label for="tds">Designation</label><select id="tds"></select></div><div><label for="tod">Transfer order date</label><input id="tod" type="date" value="${today}"></div>
+    <div class="full"><label for="trs">Reason (required)</label><input id="trs"></div></div>
+    <div class="actions"><button class="btn" data-a="etr">Transfer employee</button></div>
+    <h3 style="margin-top:22px">Employee transfer history</h3>${tw(["Order date", "Employee", "From", "To", "Reason", "Duties removed"], E.map(t => `<tr><td>${fd(t.order_date || t.created_at)}</td><td>${esc(nm(t.employee_id))}</td><td>${esc(t.from_place)}<br><small>${esc(t.from_category || "")} · ${esc(t.from_designation || "")}</small></td><td>${esc(t.to_place)}<br><small>${esc(t.to_category || "")} · ${esc(t.to_designation || "")}</small></td><td>${esc(t.reason)}</td><td>${esc(t.cleared || "-")}</td></tr>`).join(""))}
+    <h3 style="margin-top:26px">Move an Accountant or Project Engineer to another project</h3><p class="sub" style="text-align:left">This also puts them in that project's Accountant or Engineer place. Old applications keep their original approvers.</p>
     <div class="f"><div><label for="tp">Person</label><select id="tp">${ppl.map(([u, s]) => `<option value="${u.id}|${s}">${esc(u.full_name)} · ${ROLE[s]} · ${esc(u.project_code || "-")}</option>`).join("")}</select></div><div><label for="tc">New project</label><input id="tc" list="pl" placeholder="e.g. EDNB"></div></div>
-    <div class="actions"><button class="btn" data-a="trf">Transfer</button></div><h3>Transfer history</h3>${L.length ? "<ul>" + L.map(l => `<li>${fd(l.created_at)}: ${esc(nm(l.details.user))} moved ${esc(l.details.from || "-")} → ${esc(l.details.to)}</li>`).join("") + "</ul>" : "<p class='empty'>No transfers yet.</p>"}`;
+    <div class="actions"><button class="btn" data-a="trf">Move</button></div>
+    ${L.length ? "<ul>" + L.map(l => `<li>${fd(l.created_at)}: ${esc(nm(l.details.user))} moved ${esc(l.details.from || "-")} → ${esc(l.details.to)}</li>`).join("") + "</ul>" : ""}`;
   },
   des() {
     const ogo = `<option value="">All organizations</option>` + D.og.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("");
@@ -507,6 +520,35 @@ H.eadj = d => {
   $("#sv").onclick = guard(async () => { await ok(sb.rpc("hr_adjust_leave", { p_emp: u.id, p_pool: +$("#jp").value, p_year: +$("#jy").value, p_days: +$("#jd").value, p_reason: $("#jr").value })); closeM(); toast("Balance adjusted."); hrView() });
 };
 CH.asg = async (d, el) => { await ok(sb.rpc("hr_assign", { p_project: d.p, p_slot: d.k, p_user: el.value || null })); toast("Assignment saved."); hrView() };
+const placeOf = u => [u.project_code ? "Project " + u.project_code : "", u.department_id ? "Dept " + onm(D.dp, u.department_id) : "", u.section_id ? "Section " + onm(D.sc, u.section_id) : ""].filter(Boolean).join(" · ") || "No project or department";
+function trfBind() {
+  const emps = D.pf.filter(p => p.status === "active" && p.role !== "hr_admin"), none = `<option value="">- none -</option>`, keep = `<option value="">- keep as now -</option>`;
+  const opt = (list, f) => list.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
+  const fillSec = () => { $("#tsc").innerHTML = none + opt(D.sc.filter(x => x.department_id === +$("#tdp").value && x.is_active)) };
+  const pick = u => {
+    const o = u.organization_id;
+    $("#te").value = `${u.full_name} (${u.emp_id})`; $("#tid").value = u.id; $("#tl").hidden = true;
+    $("#tcur").hidden = false; $("#tcur").innerHTML = `Now: <b>${esc(placeOf(u))}</b> · ${esc(onm(D.ct, u.category_id))} · ${esc(u.designation)}`;
+    $("#tpj").value = u.project_code || "";
+    $("#tdp").innerHTML = none + opt(D.dp.filter(x => x.organization_id === o && x.is_active)); $("#tdp").value = u.department_id || ""; fillSec(); $("#tsc").value = u.section_id || "";
+    $("#tct").innerHTML = keep + opt(D.ct.filter(c => c.organization_id === o && c.is_active));
+    $("#tds").innerHTML = keep + D.ds.filter(x => !x.organization_id || x.organization_id === o).map(x => `<option>${esc(x.name)}</option>`).join("");
+  };
+  const show = () => {
+    const q = $("#te").value.trim().toLowerCase(), L = emps.filter(u => !q || (u.full_name + " " + u.emp_id).toLowerCase().includes(q)).slice(0, 8);
+    $("#tl").innerHTML = L.length ? L.map(u => `<div class="ri" data-id="${u.id}">${esc(u.full_name)} <small>${esc(u.emp_id)} · ${esc(placeOf(u))}</small></div>`).join("") : `<div class="ri">No match</div>`; $("#tl").hidden = false;
+  };
+  $("#te").oninput = () => { $("#tid").value = ""; $("#tcur").hidden = true; show() }; $("#te").onfocus = show;
+  $("#tl").onclick = ev => { const r = ev.target.closest("[data-id]"); if (r) pick(emps.find(x => x.id === r.dataset.id)) };
+  $("#tdp").onchange = fillSec;
+}
+H.etr = async () => {
+  const id = $("#tid").value; if (!id) throw new Error("Choose the employee from the list.");
+  const pv = $("#tpj").value.trim(), pj = pv ? pcode(pv, D.pj) : null; if (pv && !pj) throw new Error("Choose a valid project from the list.");
+  if (!$("#trs").value.trim()) throw new Error("Please write the reason.");
+  const msg = await ok(sb.rpc("hr_transfer_employee", { p_user: id, p_project: pj, p_department: $("#tdp").value ? +$("#tdp").value : null, p_section: $("#tsc").value ? +$("#tsc").value : null, p_category: $("#tct").value ? +$("#tct").value : null, p_designation: $("#tds").value || null, p_order_date: $("#tod").value || null, p_reason: $("#trs").value }));
+  toast("Employee transferred." + (msg ? " Removed from: " + msg : "")); hrView();
+};
 H.trf = async () => { const c = pcode($("#tc").value, D.pj); if (!c) throw new Error("Choose a project from the list."); const [tu, ts] = $("#tp").value.split("|"); await ok(sb.rpc("hr_transfer", { p_user: tu, p_project: c, p_slot: ts })); toast("Transfer done."); hrView() };
 H.dadd = async () => { const v = $("#nd").value.trim(); if (!v) return; await ok(sb.from("designations").insert({ name: v, organization_id: $("#dorg").value ? +$("#dorg").value : null })); hrView() };
 H.ddel = async d => { await ok(sb.from("designations").delete().eq("id", d.id)); hrView() };
