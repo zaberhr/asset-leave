@@ -261,11 +261,11 @@ H.at = d => { AT = d.v; apprView() };
 
 /* ---------- HR Admin ---------- */
 const loadD = async () => {
-  const T = ["profiles", "projects", "project_assignments", "designations", "holidays", "organizations", "employee_categories", "departments", "sections", "employee_roles", "unit_assignments", "leave_policies", "policy_pools", "policy_types", "leave_types", "divisions", "zones", "wings"];
+  const T = ["profiles", "projects", "project_assignments", "designations", "holidays", "organizations", "employee_categories", "departments", "sections", "employee_roles", "unit_assignments", "leave_policies", "policy_pools", "policy_types", "leave_types", "divisions", "zones", "wings", "approval_rules"];
   const R = await Promise.all(T.map(t => sb.from(t).select("*")).concat([sb.from("leave_applications").select("*").order("submitted_at", { ascending: false })]));
   R.forEach(r => { if (r.error) throw r.error });
   const byId = (a, b) => a.id - b.id;
-  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort(byId), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), og: R[5].data.sort(byId), ct: R[6].data.sort(byId), dp: R[7].data.sort(byId), sc: R[8].data.sort(byId), er: R[9].data, ua: R[10].data, lp: R[11].data.sort(byId), pp: R[12].data.sort(byId), ptp: R[13].data, lt: R[14].data, dv: R[15].data.sort(byId), zn: R[16].data.sort(byId), wg: R[17].data.sort(byId), ap: R[18].data };
+  D = { pf: R[0].data.sort((a, b) => a.emp_id.localeCompare(b.emp_id)), pj: R[1].data.sort((a, b) => a.code.localeCompare(b.code)), as: R[2].data, ds: R[3].data.sort(byId), ho: R[4].data.sort((a, b) => a.hdate.localeCompare(b.hdate)), og: R[5].data.sort(byId), ct: R[6].data.sort(byId), dp: R[7].data.sort(byId), sc: R[8].data.sort(byId), er: R[9].data, ua: R[10].data, lp: R[11].data.sort(byId), pp: R[12].data.sort(byId), ptp: R[13].data, lt: R[14].data, dv: R[15].data.sort(byId), zn: R[16].data.sort(byId), wg: R[17].data.sort(byId), ar: R[18].data.sort(byId), ap: R[19].data };
 };
 const has = (p, r) => p.role === "hr_admin" ? r === "hr_admin" : D.er.some(x => x.profile_id === p.id && x.role === r);
 const onm = (list, id) => (list.find(x => x.id === id) || {}).name || "-";
@@ -275,9 +275,9 @@ const srch = ph => `<input class="sq" placeholder="${ph}" style="margin-bottom:1
 const hideRows = () => $$(".sq").forEach(i => i.oninput = () => { const q = i.value.toLowerCase(); $$("tr[data-s]").forEach(r => r.hidden = !r.dataset.s.includes(q)) });
 async function hrView(tab) {
   if (tab) HT = tab; await loadD();
-  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["org", "Organization"], ["pol", "Leave policies"], ["dap", "Dept approvers"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
+  const T = [["ov", "Overview"], ["reg", "Registrations"], ["emp", "Employees"], ["org", "Organization"], ["pol", "Leave policies"], ["dap", "Dept approvers"], ["rt", "Approval routes"], ["prj", "Projects"], ["apr", "Approvers"], ["trf", "Transfer"], ["des", "Designations"], ["hol", "Holidays"], ["lv", "Leave records"]];
   shell("HR Admin Dashboard", `<div class="tabs">${T.map(t => `<button class="tab" data-a="ht" data-v="${t[0]}" aria-selected="${HT === t[0]}">${t[1]}</button>`).join("")}</div><div class="card" id="pane"></div>`);
-  $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind(); if (HT === "trf") trfBind();
+  $("#pane").innerHTML = await TABS[HT](); hideRows(); if (HT === "lv") lvBind(); if (HT === "trf") trfBind(); if (HT === "rt") rtDraw();
 }
 H.ht = d => hrView(d.v);
 const act = (a, t, i = "id", x = "") => `<button class="btn s ${x}" data-a="${a}" data-${i}="${t}">`;
@@ -329,7 +329,7 @@ const TABS = {
     const ua = (k, id) => D.ua.find(x => x.kind === k && x.unit_id === id) || {};
     const sel = (k, id, slot, r) => `<select data-c="uasg" data-k="${k}" data-id="${id}" data-s="${slot}">${op(r, ua(k, id)[slot === "head" ? "head_id" : "incharge_id"])}</select>`;
     const LV = [["wing", "Wing In-Charge"], ["section", "Section In-Charge"], ["department", "Departmental Head"], ["division", "Divisional Head"]];
-    const dept = d => `<tr><td style="padding-left:18px"><b>${esc(d.name)}</b><br><small style="color:var(--mute)">Who approves leave here (tick at least two):</small><div class="chk" style="margin-top:2px">${LV.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;font-weight:500;margin:0"><input type="checkbox" data-c="lvl" data-id="${d.id}" data-l="${k}"${(d.approval_levels || []).includes(k) ? " checked" : ""}> ${l}</label>`).join("")}</div></td>
+    const dept = d => `<tr><td style="padding-left:18px"><b>${esc(d.name)}</b><br><small style="color:var(--mute)">Default approvers for this department (tick at least two). For a wing, a section or one type of employee, use the Approval routes tab:</small><div class="chk" style="margin-top:2px">${LV.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;font-weight:500;margin:0"><input type="checkbox" data-c="lvl" data-id="${d.id}" data-l="${k}"${(d.approval_levels || []).includes(k) ? " checked" : ""}> ${l}</label>`).join("")}</div></td>
       <td>${sel("department", d.id, "head", "dept_head")}</td><td>${sel("department", d.id, "incharge", "incharge")}<br><small style="color:var(--mute)">for employees without a section</small></td></tr>`
       + D.sc.filter(x => x.department_id === d.id).map(x => `<tr><td style="padding-left:40px">↳ Section: ${esc(x.name)}</td><td></td><td>${sel("section", x.id, "incharge", "incharge")}</td></tr>`
         + D.wg.filter(w => w.section_id === x.id).map(w => `<tr><td style="padding-left:62px">↳ Wing: ${esc(w.name)}</td><td></td><td>${sel("wing", w.id, "incharge", "wing_incharge")}</td></tr>`).join("")).join("");
@@ -337,6 +337,15 @@ const TABS = {
       + (D.dp.some(d => !d.division_id) ? `<tr style="background:var(--field)"><td colspan="3"><b>No division</b></td></tr>` + D.dp.filter(d => !d.division_id).map(dept).join("") : "");
     return `<p class="sub" style="text-align:left">Leave of employees on the <b>Department route</b> goes to the approvers you tick for their department, from the lowest level up (Wing In-Charge, Section In-Charge, Departmental Head, Divisional Head), and reaches HR only after <b>at least two different people</b> approved. A level is skipped when nobody is assigned, when it does not apply (for example no wing), or when the approver is the applicant. If fewer than two remain, the next levels are added automatically. One person may hold many places (for example a director in charge of several departments). Applications already submitted keep their route.</p>`
       + tw(["Place", "Head", "In-Charge"], rows);
+  },
+  rt() {
+    const opts = `<datalist id="el">${D.pf.filter(p => p.status === "active" && p.role !== "hr_admin").map(p => `<option value="${esc(p.emp_id + " | " + p.full_name)}"></option>`).join("")}</datalist>`;
+    const rows = D.ar.map(r => `<tr><td>${esc(ruleWhere(r))}</td><td>${r.category_id ? esc(onm(D.ct, r.category_id)) : "Everyone"}</td><td>${r.levels.map(l => `<span class="b b">${LVL[l]}</span>`).join(" → ")} → <span class="b g">HR</span></td><td>${r.topup ? "Add higher levels" : "Only who remains"}</td><td class="nw"><button class="btn s" data-a="redit" data-id="${r.id}">Edit</button> <button class="btn s r" data-a="rdel" data-id="${r.id}">Delete</button></td></tr>`).join("");
+    return `<p class="sub" style="text-align:left">Choose who approves leave, and in which order, for a wing, a section, a department or one employee, and (if you like) only for one type of employee such as Officers or Other Staff. HR Admin always approves last. When several rules fit an employee, the most specific one is used: <b>the employee's own rule, then the wing, then the section, then the department</b>, and at each place a rule for the employee's own type comes before a rule for everyone. With no rule, the department's default levels (Dept approvers tab) are used. Applications already submitted keep their route.</p>${opts}
+    <div class="card" style="box-shadow:none;border:1.5px solid var(--line)"><h3>Add or change a rule</h3><div id="rtf"></div></div>
+    <h3>Rules</h3>${tw(["Applies to", "Employee type", "Approval order", "If fewer than two remain", ""], rows)}
+    <h3 style="margin-top:22px">Check a route</h3><p class="sub" style="text-align:left">Pick an employee to see who will approve his or her leave, and which rule is used.</p>
+    <div class="f" style="grid-template-columns:3fr auto;align-items:end"><div><label for="ck">Employee</label><input id="ck" list="el" placeholder="Type ID or name"></div><button class="btn s" data-a="rchk">Show route</button></div><div id="ckr" style="margin-top:12px"></div>`;
   },
   prj() {
     return `<div class="f" style="grid-template-columns:1fr 2fr 3fr auto;align-items:end"><div><label for="nc">Code</label><input id="nc" placeholder="ANTM"></div><div><label for="nn">Project Name</label><input id="nn"></div><div><label for="na">Address</label><input id="na"></div><button class="btn s" data-a="padd">Add</button></div>
@@ -513,6 +522,50 @@ H.ped = d => {
 H.ptg = async d => { const p = D.pj.find(x => x.code === d.c); await ok(sb.from("projects").update({ is_active: !p.is_active }).eq("code", d.c)); hrView() };
 H.pdl = async d => { await ok(sb.from("projects").delete().eq("code", d.c)); toast("Deleted."); hrView() };
 CH.cwf = async (d, el) => { await ok(sb.from("employee_categories").update({ workflow: el.value }).eq("id", +d.id)); toast("Approval route saved."); hrView() };
+const LVL = { wing: "Wing In-Charge", section: "Section In-Charge", department: "Departmental Head", division: "Divisional Head" }, LVO = ["wing", "section", "department", "division"];
+const RF0 = sc => ({ id: null, scope: sc || "wing", unit: "", emp: "", category: "", order: [...LVO], on: ["wing", "section"], topup: true });
+let RF = RF0();
+const unitList = sc => sc === "department" ? D.dp.map(d => [d.id, onm(D.og, d.organization_id) + " · " + d.name]) : sc === "section" ? D.sc.map(x => [x.id, secName(x.id)]) : sc === "wing" ? D.wg.map(w => [w.id, wngName(w.id)]) : [];
+const ruleWhere = r => r.scope === "employee" ? "Employee: " + nm(r.employee_id) : r.scope === "department" ? "Department: " + onm(D.dp, r.unit_id) : r.scope === "section" ? "Section: " + secName(r.unit_id) : "Wing: " + wngName(r.unit_id);
+function rtDraw() {
+  const e = $("#rtf"); if (!e) return;
+  const sc = RF.scope, cats = D.ct.filter(c => c.is_active);
+  e.innerHTML = `<div class="f"><div><label for="rf_sc">This rule is for</label><select id="rf_sc" data-c="rf" data-f="scope">${[["wing", "A wing"], ["section", "A section"], ["department", "A department"], ["employee", "One employee only"]].map(([v, l]) => `<option value="${v}"${sc === v ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+    ${sc === "employee" ? `<div><label for="rf_em">Employee (ID or name)</label><input id="rf_em" list="el" data-c="rf" data-f="emp" value="${esc(RF.emp)}" placeholder="Type to search"></div>` : `<div><label for="rf_un">${sc === "wing" ? "Wing" : sc === "section" ? "Section" : "Department"}</label><select id="rf_un" data-c="rf" data-f="unit"><option value="">- choose -</option>${unitList(sc).map(([v, l]) => `<option value="${v}"${String(RF.unit) === String(v) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`}
+    ${sc === "employee" ? "" : `<div class="full"><label for="rf_ct">Employee type (category)</label><select id="rf_ct" data-c="rf" data-f="category"><option value="">Everyone in this place</option>${cats.map(c => `<option value="${c.id}"${String(RF.category) === String(c.id) ? " selected" : ""}>${esc(c.name)} only</option>`).join("")}</select></div>`}
+    <div class="full"><label>Who approves, in this order (tick, and move with the arrows). HR Admin always approves last.</label>
+    ${RF.order.map((l, i) => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)"><label style="display:flex;gap:8px;align-items:center;font-weight:500;margin:0;flex:1"><input type="checkbox" data-c="rlv" data-l="${l}"${RF.on.includes(l) ? " checked" : ""}> ${LVL[l]}</label><button class="btn s" data-a="lvup" data-l="${l}"${i === 0 ? " disabled" : ""} aria-label="Move up">↑</button><button class="btn s" data-a="lvdn" data-l="${l}"${i === 3 ? " disabled" : ""} aria-label="Move down">↓</button></div>`).join("")}</div>
+    <div class="full"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;margin:0"><input type="checkbox" data-c="rtp"${RF.topup ? " checked" : ""}> If fewer than two approvers remain (for example the applicant is one of them), add the next higher levels. Untick to go with the remaining approvers only.</label></div></div>
+    <div class="row"><button class="btn" data-a="rsave">${RF.id ? "Save changes" : "Save rule"}</button>${RF.id ? `<button class="btn s" data-a="rclr">Cancel editing</button>` : ""}</div>`;
+}
+CH.rf = (d, el) => { RF[d.f] = el.value; if (d.f === "scope") { RF.unit = ""; rtDraw() } };
+CH.rlv = (d, el) => { RF.on = el.checked ? [...RF.on, d.l] : RF.on.filter(x => x !== d.l) };
+CH.rtp = (d, el) => { RF.topup = el.checked };
+H.lvup = d => { const i = RF.order.indexOf(d.l); if (i > 0) { [RF.order[i - 1], RF.order[i]] = [RF.order[i], RF.order[i - 1]]; rtDraw() } };
+H.lvdn = d => { const i = RF.order.indexOf(d.l); if (i >= 0 && i < RF.order.length - 1) { [RF.order[i + 1], RF.order[i]] = [RF.order[i], RF.order[i + 1]]; rtDraw() } };
+H.redit = d => {
+  const r = D.ar.find(x => x.id === +d.id), u = D.pf.find(p => p.id === r.employee_id);
+  RF = { id: r.id, scope: r.scope, unit: r.unit_id ?? "", emp: u ? u.emp_id : "", category: r.category_id ?? "", order: [...r.levels, ...LVO.filter(l => !r.levels.includes(l))], on: [...r.levels], topup: r.topup };
+  rtDraw(); const f = $("#rtf"); if (f && f.scrollIntoView) f.scrollIntoView({ behavior: "smooth" });
+};
+H.rclr = () => { RF = RF0(RF.scope); rtDraw() };
+H.rdel = async d => { if (!confirm("Delete this rule?")) return; await ok(sb.rpc("hr_delete_rule", { p_id: +d.id })); toast("Rule deleted."); hrView() };
+H.rsave = async () => {
+  const levels = RF.order.filter(l => RF.on.includes(l)); if (levels.length < 2) throw new Error("Tick at least two approval levels.");
+  let emp = null;
+  if (RF.scope === "employee") { const u = D.pf.find(p => p.emp_id === RF.emp.split("|")[0].trim().toUpperCase()); if (!u) throw new Error("Choose the employee from the list."); emp = u.id }
+  else if (!RF.unit) throw new Error("Choose the " + RF.scope + ".");
+  await ok(sb.rpc("hr_save_rule", { p_id: RF.id, p_scope: RF.scope, p_unit: RF.scope === "employee" ? null : +RF.unit, p_employee: emp, p_category: RF.scope === "employee" || !RF.category ? null : +RF.category, p_levels: levels, p_topup: RF.topup }));
+  toast("Rule saved."); RF = RF0(RF.scope); hrView();
+};
+H.rchk = async () => {
+  const u = D.pf.find(p => p.emp_id === $("#ck").value.split("|")[0].trim().toUpperCase()); if (!u) throw new Error("Choose the employee from the list.");
+  const out = $("#ckr"); out.innerHTML = "";
+  try {
+    const r = await ok(sb.rpc("hr_preview_route", { p_emp: u.id }));
+    out.innerHTML = `<div class="hint"><b>${esc(u.full_name)}</b> · rule used: <b>${esc(r.source)}</b></div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${r.route.map((x, i) => `<span class="b y" style="font-size:12px;padding:5px 10px">${i + 1}. ${esc(x.label)}: ${esc(x.name)}</span> →`).join(" ")} <span class="b g" style="font-size:12px;padding:5px 10px">HR Admin (final)</span></div>`;
+  } catch (e) { out.innerHTML = `<div class="msg">${esc(e.message)}</div>` }
+};
 CH.lvl = async (d, el) => {
   const levels = $$(`input[data-c=lvl][data-id='${d.id}']`).filter(c => c.checked).map(c => c.dataset.l);
   try { await ok(sb.rpc("hr_set_levels", { p_dept: +d.id, p_levels: levels })); toast("Approval levels saved.") } catch (e) { toast(e.message, true) }
